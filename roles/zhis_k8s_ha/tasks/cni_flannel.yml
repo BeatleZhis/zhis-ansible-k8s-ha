@@ -1,0 +1,26 @@
+---
+- name: Сохранить манифест Flannel
+  ansible.builtin.template:
+    src: flannel.yaml.j2
+    dest: /tmp/zhis_k8s_flannel.yaml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Установить Flannel
+  ansible.builtin.command: kubectl apply -f /tmp/zhis_k8s_flannel.yaml
+  environment: "{{ kubernetes_kubectl_env }}"
+  register: kubernetes_flannel_apply
+  until: kubernetes_flannel_apply.rc == 0
+  retries: 12
+  delay: 5
+  changed_when: "' unchanged' not in kubernetes_flannel_apply.stdout"
+
+- name: Дождаться запуска Flannel на всех нодах
+  ansible.builtin.command: kubectl -n kube-flannel rollout status ds/kube-flannel-ds --timeout=300s
+  environment: "{{ kubernetes_kubectl_env }}"
+  register: kubernetes_flannel_rollout
+  until: kubernetes_flannel_rollout.rc == 0
+  retries: 10
+  delay: 15
+  changed_when: false

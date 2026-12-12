@@ -1,0 +1,28 @@
+---
+galaxy_info:
+  role_name: zhis_k8s_ha
+  namespace: beatlezhis
+  author: BeatleZhis
+  description: >-
+    HA-кластер Kubernetes на kubeadm: VIP на keepalived, containerd,
+    Flannel или Calico, dual-stack IPv6 и обновление версии.
+  company: ""
+  license: MIT
+
+  min_ansible_version: "2.15.0"
+
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+
+  galaxy_tags:
+    - kubernetes
+    - k8s
+    - kubeadm
+    - ha
+    - cluster
+    - dualstack
+    - ipv6
+
+dependencies: []

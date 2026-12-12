@@ -1,0 +1,182 @@
+---
+# Обновление Kubernetes на одной ноде. Запускается из upgrade.yaml
+# с serial: 1: сначала мастера по очереди, потом воркеры по очереди.
+#
+# Порядок для каждой ноды, как в документации kubeadm:
+#   1. kubeadm новой версии и kubeadm upgrade (apply на первом мастере, node на остальных);
+#   2. drain;
+#   3. kubelet и kubectl новой версии, перезапуск kubelet;
+#   4. ожидание Ready и uncordon.
+
+- name: Проверить переменные
+  ansible.builtin.import_tasks: assert.yml
+
+- name: Проверить, что указана версия обновления
+  ansible.builtin.assert:
+    that:
+      - kubernetes_upgrade_version is defined
+      - kubernetes_upgrade_version | length > 0
+    fail_msg: >-
+      Укажите версию: ansible-playbook upgrade.yaml -e kubernetes_version=1.34
+      -e kubernetes_upgrade_version=1.34.1. Обновляться можно только на одну
+      минорную версию за проход.
+    quiet: true
+
+- name: Узнать текущую версию kubelet
+  ansible.builtin.command: kubelet --version
+  register: kubernetes_kubelet_version
+  changed_when: false
+
+- name: Определить, нужно ли обновлять эту ноду
+  ansible.builtin.set_fact:
+    kubernetes_upgrade_needed: "{{ 'v' ~ kubernetes_upgrade_version != (kubernetes_kubelet_version.stdout | regex_replace('^Kubernetes\\s+', '')) }}"
+
+- name: Обновить ноду
+  when: kubernetes_upgrade_needed | bool
+  block:
+    - name: Подключить репозиторий Kubernetes
+      ansible.builtin.include_tasks: "repo_{{ ansible_os_family }}.yml"
+
+    - name: Убедиться, что переход не дальше чем на одну минорную версию
+      ansible.builtin.assert:
+        that:
+          - kubernetes_upgrade_minor - kubernetes_current_minor <= 1
+          - kubernetes_upgrade_minor >= kubernetes_current_minor
+        fail_msg: >-
+          Обновление с {{ kubernetes_current_version }} на {{ kubernetes_upgrade_version }}
+          перескакивает минорную версию. Обновляйтесь по одной минорной за проход.
+        quiet: true
+      vars:
+        kubernetes_current_version: "{{ kubernetes_kubelet_version.stdout | regex_replace('^Kubernetes\\s+v?', '') }}"
+        kubernetes_current_minor: "{{ (kubernetes_current_version | split('.'))[1] | int }}"
+        kubernetes_upgrade_minor: "{{ (kubernetes_upgrade_version | split('.'))[1] | int }}"
+
+    - name: Разрешить обновление пакетов Kubernetes
+      ansible.builtin.dpkg_selections:
+        name: "{{ item }}"
+        selection: install
+      loop:
+        - kubelet
+        - kubeadm
+        - kubectl
+      when: kubernetes_apt_hold | bool
+
+    - name: Установить kubeadm новой версии
+      ansible.builtin.package:
+        name: "kubeadm={{ kubernetes_upgrade_version }}-*"
+        state: present
+
+    - name: Показать план обновления на первом мастере
+      ansible.builtin.command: kubeadm upgrade plan v{{ kubernetes_upgrade_version }}
+      environment: "{{ kubernetes_kubectl_env }}"
+      register: kubernetes_upgrade_plan
+      changed_when: false
+      when: inventory_hostname == kubernetes_first_control_plane
+
+    - name: Показать план обновления
+      ansible.builtin.debug:
+        msg: "{{ kubernetes_upgrade_plan.stdout_lines }}"
+      when: kubernetes_upgrade_plan.stdout_lines is defined
+
+    - name: Обновить первый мастер
+      ansible.builtin.command: kubeadm upgrade apply v{{ kubernetes_upgrade_version }}
+      environment: "{{ kubernetes_kubectl_env }}"
+      register: kubernetes_kubeadm_upgrade
+      until: kubernetes_kubeadm_upgrade.rc == 0
+      changed_when: true
+      retries: 3
+      delay: 30
+      when: inventory_hostname == kubernetes_first_control_plane
+
+    - name: Обновить конфигурацию ноды на остальных мастерах и воркерах
+      ansible.builtin.command: kubeadm upgrade node
+      register: kubernetes_kubeadm_upgrade
+      until: kubernetes_kubeadm_upgrade.rc == 0
+      changed_when: true
+      retries: 3
+      delay: 30
+      when: inventory_hostname != kubernetes_first_control_plane
+
+    - name: Перевести ноду в обслуживание
+      ansible.builtin.command: >-
+        kubectl drain {{ inventory_hostname }}
+        --ignore-daemonsets --delete-emptydir-data {{ kubernetes_upgrade_drain_options }}
+      environment: "{{ kubernetes_kubectl_env }}"
+      delegate_to: "{{ kubernetes_first_control_plane }}"
+      register: kubernetes_drain
+      until: kubernetes_drain.rc == 0
+      changed_when: true
+      retries: 6
+      delay: 20
+
+    - name: Установить kubelet и kubectl новой версии
+      ansible.builtin.package:
+        name:
+          - "kubelet={{ kubernetes_upgrade_version }}-*"
+          - "kubectl={{ kubernetes_upgrade_version }}-*"
+        state: present
+      notify: Restart kubelet
+
+    - name: Применить обработчики
+      ansible.builtin.meta: flush_handlers
+
+    - name: Дождаться, пока нода снова станет Ready
+      ansible.builtin.command: kubectl wait --for=condition=Ready --timeout=300s node/{{ inventory_hostname }}
+      environment: "{{ kubernetes_kubectl_env }}"
+      delegate_to: "{{ kubernetes_first_control_plane }}"
+      register: kubernetes_node_ready
+      until: kubernetes_node_ready.rc == 0
+      retries: 12
+      delay: 15
+      changed_when: false
+
+    # Ready может не успеть погаснуться за время перезапуска kubelet,
+    # поэтому версия проверяется отдельно.
+    - name: Дождаться, пока нода отчитается о новой версии kubelet
+      ansible.builtin.command: kubectl get node {{ inventory_hostname }} -o jsonpath='{.status.nodeInfo.kubeletVersion}'
+      environment: "{{ kubernetes_kubectl_env }}"
+      delegate_to: "{{ kubernetes_first_control_plane }}"
+      register: kubernetes_node_version
+      until: kubernetes_node_version.stdout == 'v' ~ kubernetes_upgrade_version
+      retries: 12
+      delay: 15
+      changed_when: false
+
+    - name: Вернуть ноду в работу
+      ansible.builtin.command: kubectl uncordon {{ inventory_hostname }}
+      environment: "{{ kubernetes_kubectl_env }}"
+      delegate_to: "{{ kubernetes_first_control_plane }}"
+      register: kubernetes_uncordon
+      changed_when: "' already uncordoned' not in kubernetes_uncordon.stderr"
+
+    # Если обновление оборвётся, пакеты останутся незаблокированными до повторного запуска.
+    - name: Запретить автоматические обновления пакетов Kubernetes
+      ansible.builtin.dpkg_selections:
+        name: "{{ item }}"
+        selection: hold
+      loop:
+        - kubelet
+        - kubeadm
+        - kubectl
+      when: kubernetes_apt_hold | bool
+
+- name: Узнать версию kubelet после обновления
+  ansible.builtin.command: kubelet --version
+  register: kubernetes_kubelet_version_after
+  changed_when: false
+
+- name: Показать версию ноды
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }}: {{ kubernetes_kubelet_version_after.stdout }}"
+
+- name: Показать состояние кластера
+  ansible.builtin.command: kubectl get nodes
+  environment: "{{ kubernetes_kubectl_env }}"
+  register: kubernetes_nodes_after
+  changed_when: false
+  when: inventory_hostname == kubernetes_first_control_plane
+
+- name: Показать список нод
+  ansible.builtin.debug:
+    msg: "{{ kubernetes_nodes_after.stdout_lines }}"
+  when: kubernetes_nodes_after.stdout_lines is defined

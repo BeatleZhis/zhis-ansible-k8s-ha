@@ -1,0 +1,25 @@
+---
+# Устанавливается только на мастерах: VIP держит keepalived между ними.
+
+- name: Установить keepalived
+  ansible.builtin.package:
+    name: keepalived
+    state: present
+
+- name: Сохранить конфигурацию keepalived
+  ansible.builtin.template:
+    src: keepalived.conf.j2
+    dest: /etc/keepalived/keepalived.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart keepalived
+
+- name: Запустить keepalived
+  ansible.builtin.service:
+    name: keepalived
+    state: started
+    enabled: true
+
+- name: Применить обработчики
+  ansible.builtin.meta: flush_handlers

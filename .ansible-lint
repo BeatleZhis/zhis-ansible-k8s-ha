@@ -1,0 +1,11 @@
+---
+# Локальная проверка без выхода в сеть: состав коллекций проверяет requirements.yml.
+offline: true
+# Переменные роли сохраняют префиксы kubernetes_ и vip_ ради совместимости
+# с существующими playbook, поэтому правило о префиксе роли отключено.
+var_naming_pattern: ^(kubernetes|vip)_[a-z0-9_]*$
+skip_list:
+  - var-naming[no-role-prefix]
+exclude_paths:
+  - .git
+  - tests/out

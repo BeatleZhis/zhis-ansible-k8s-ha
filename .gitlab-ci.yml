@@ -1,0 +1,35 @@
+---
+# Проверки без железа: линтеры, синтаксис, рендер шаблонов для IPv4 и dual-stack
+# и прогон фаз kubeadm по отрендеренному конфигу.
+# Переменные KUBERNETES_VERSION и KUBERNETES_APT_MIRROR можно переопределить в CI/CD.
+
+stages:
+  - test
+
+variables:
+  KUBERNETES_VERSION: "1.33"
+  KUBERNETES_APT_MIRROR: "https://mirror.yandex.ru/mirrors/pkgs.k8s.io/core/stable"
+
+test:
+  stage: test
+  image: python:3.12-bookworm
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends curl gpg ca-certificates
+    - curl -fsSL "${KUBERNETES_APT_MIRROR}/v${KUBERNETES_VERSION}/deb/Release.key" | gpg --dearmor -o /usr/share/keyrings/kubernetes.gpg
+    - echo "deb [signed-by=/usr/share/keyrings/kubernetes.gpg] ${KUBERNETES_APT_MIRROR}/v${KUBERNETES_VERSION}/deb /" > /etc/apt/sources.list.d/kubernetes.list
+    - apt-get update
+    - apt-get install -y --no-install-recommends kubeadm
+    # Версию ansible-core подбирает ansible-lint.
+    - pip install --no-cache-dir ansible-lint yamllint pyyaml
+    - ansible-galaxy collection install -r requirements.yml -p .ansible/collections
+    - export ANSIBLE_COLLECTIONS_PATH="${CI_PROJECT_DIR}/.ansible/collections"
+  script:
+    # tests/validate.sh ждёт python3 с PyYAML в PATH и kubeadm от root.
+    - make lint
+    - make syntax
+    - tests/validate.sh
+    - kubeadm version -o short
+    - tests/kubeadm_phases.sh ipv4
+    - rm -rf /etc/kubernetes /var/lib/kubelet
+    - tests/kubeadm_phases.sh dual-stack

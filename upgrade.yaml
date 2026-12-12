@@ -1,0 +1,18 @@
+---
+# Обновление Kubernetes. Ноды обрабатываются по одной: сначала мастера
+# в порядке инвентаря, затем воркеры.
+#
+# За один проход — не больше одной минорной версии:
+#   ansible-playbook upgrade.yaml -e kubernetes_version=1.34 -e kubernetes_upgrade_version=1.34.1
+- name: Обновить Kubernetes в HA-кластере
+  hosts: "kube_control_plane:kube_node"
+  become: true
+  serial: 1
+  tasks:
+    # tasks_from в блоке roles: игнорируется, поэтому роль подключается задачей.
+    - name: Обновить Kubernetes на ноде
+      ansible.builtin.import_role:
+        name: zhis_k8s_ha
+        tasks_from: upgrade.yml
+      vars:
+        kubernetes_apt_repository: "https://mirror.yandex.ru/mirrors/pkgs.k8s.io/core/stable/v{{ kubernetes_version }}/deb"

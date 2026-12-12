@@ -1,0 +1,76 @@
+---
+# Точка входа для установки кластера. Порядок важен: репозиторий и пакеты,
+# containerd, VIP, затем control plane, CNI и воркеры.
+
+- name: Проверить переменные
+  ansible.builtin.import_tasks: assert.yml
+  tags: [always]
+
+- name: Настроить ОС
+  ansible.builtin.import_tasks: os.yml
+  tags: [os]
+
+- name: Подключить репозиторий Kubernetes
+  # include_tasks, а не import_tasks: имя файла зависит от факта ansible_os_family.
+  ansible.builtin.include_tasks: "repo_{{ ansible_os_family }}.yml"
+  tags: [repo]
+
+- name: Установить пакеты Kubernetes и containerd
+  ansible.builtin.import_tasks: packages.yml
+  tags: [packages]
+
+- name: Прописать адреса всех хостов в /etc/hosts
+  ansible.builtin.lineinfile:
+    dest: /etc/hosts
+    regexp: ".*{{ item }}$"
+    line: "{{ hostvars[item].ansible_host }} {{ item }}"
+    state: present
+  when: hostvars[item].ansible_host is defined
+  loop: "{{ groups['all'] }}"
+  tags: [hosts]
+
+- name: Настроить containerd
+  ansible.builtin.import_tasks: containerd.yml
+  tags: [containerd]
+
+- name: Настроить keepalived
+  ansible.builtin.import_tasks: keepalived.yml
+  when: kubernetes_is_control_plane | bool
+  tags: [keepalived]
+
+- name: Развернуть control plane
+  ansible.builtin.import_tasks: control_plane.yml
+  when: kubernetes_is_control_plane | bool
+  tags: [control_plane]
+
+- name: Настроить kubectl на мастерах
+  ansible.builtin.import_tasks: kubectl.yml
+  when: kubernetes_is_control_plane | bool
+  tags: [kubectl]
+
+- name: Установить metrics-server и CNI
+  ansible.builtin.import_tasks: cni.yml
+  when: inventory_hostname == kubernetes_first_control_plane
+  tags: [cni]
+
+- name: Подключить воркеры
+  ansible.builtin.import_tasks: workers.yml
+  tags: [workers]
+
+- name: Дождаться готовности всех нод
+  ansible.builtin.import_tasks: wait_nodes.yml
+  when: inventory_hostname == kubernetes_first_control_plane
+  tags: [wait]
+
+- name: Прочитать admin.conf
+  ansible.builtin.slurp:
+    src: /etc/kubernetes/admin.conf
+  register: kubernetes_admin_conf_content
+  when:
+    - inventory_hostname == kubernetes_first_control_plane
+    - kubernetes_print_kubeconfig | bool
+
+- name: Показать kubeconfig
+  ansible.builtin.debug:
+    msg: "{{ kubernetes_admin_conf_content.content | b64decode }}"
+  when: kubernetes_admin_conf_content.content is defined

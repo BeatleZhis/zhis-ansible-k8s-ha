@@ -1,0 +1,29 @@
+---
+- name: Обновить кэш apt
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Установить зависимости
+  ansible.builtin.apt:
+    name:
+      - apt-transport-https
+      - ca-certificates
+      - python3-debian
+      - gpg
+    state: present
+
+- name: Добавить репозиторий Kubernetes
+  ansible.builtin.deb822_repository:
+    name: kubernetes
+    types: deb
+    uris: "{{ kubernetes_apt_repository }}"
+    suites: /
+    signed_by: "{{ kubernetes_apt_repository }}/Release.key"
+    state: present
+  register: kubernetes_repository
+  notify: Update apt cache
+
+# Кэш нужен сразу: следующая задача ставит пакеты из нового репозитория.
+- name: Применить обработчики
+  ansible.builtin.meta: flush_handlers

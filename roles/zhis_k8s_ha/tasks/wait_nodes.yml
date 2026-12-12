@@ -1,0 +1,12 @@
+---
+# Ноды становятся Ready только после установки CNI, поэтому ожидание
+# идёт отдельной задачей в конце playbook.
+
+- name: Дождаться, пока все ноды кластера станут Ready
+  ansible.builtin.command: >-
+    kubectl wait --for=condition=Ready --timeout=600s
+    {{ (kubernetes_control_plane_group + kubernetes_node_group)
+        | map('regex_replace', '^', 'node/') | join(' ') }}
+  environment: "{{ kubernetes_kubectl_env }}"
+  register: kubernetes_wait_nodes
+  changed_when: false

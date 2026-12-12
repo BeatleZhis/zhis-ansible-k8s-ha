@@ -1,0 +1,95 @@
+---
+- name: Проверить, инициализирован ли control plane на этом мастере
+  ansible.builtin.stat:
+    path: /etc/kubernetes/admin.conf
+  register: kubernetes_admin_conf
+
+- name: Инициализировать кластер на первом мастере
+  when:
+    - inventory_hostname == kubernetes_first_control_plane
+    - not kubernetes_admin_conf.stat.exists
+  block:
+    - name: Сохранить конфигурацию kubeadm
+      ansible.builtin.template:
+        src: kubeadm-config.yaml.j2
+        dest: "{{ kubernetes_kubeadm_config_path }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Сгенерировать ключ сертификатов control plane
+      ansible.builtin.command: kubeadm certs certificate-key
+      register: kubernetes_certificate_key
+      changed_when: false
+
+    # Сертификаты загружаются в кластер, зашифрованные ключом. По нему же
+    # остальные мастера расшифруют их при присоединении.
+    - name: Инициализировать control plane
+      ansible.builtin.command: >-
+        kubeadm init
+        --config {{ kubernetes_kubeadm_config_path | quote }}
+        --upload-certs
+        --certificate-key {{ kubernetes_certificate_key.stdout | trim }}
+        {{ kubernetes_kubeadm_init_extra_opts }}
+      register: kubernetes_init
+      changed_when: true
+
+    - name: Показать вывод kubeadm init
+      ansible.builtin.debug:
+        msg: "{{ kubernetes_init.stdout_lines }}"
+
+- name: Загрузить сертификаты заново, если кластер уже инициализирован
+  # Секрет kubeadm-certs действует два часа. Без него новый мастер не присоединится.
+  when:
+    - inventory_hostname == kubernetes_first_control_plane
+    - kubernetes_admin_conf.stat.exists
+    - kubernetes_control_plane_group | length > 1
+  block:
+    - name: Сгенерировать ключ сертификатов control plane
+      ansible.builtin.command: kubeadm certs certificate-key
+      register: kubernetes_certificate_key
+      changed_when: false
+
+    - name: Загрузить сертификаты в кластер
+      ansible.builtin.command: >-
+        kubeadm init phase upload-certs
+        --upload-certs
+        --certificate-key {{ kubernetes_certificate_key.stdout | trim }}
+      environment: "{{ kubernetes_kubectl_env }}"
+      changed_when: true
+
+- name: Получить команду присоединения для мастеров
+  ansible.builtin.command: >-
+    kubeadm token create --print-join-command
+    --certificate-key {{ kubernetes_certificate_key.stdout | trim }}
+  environment: "{{ kubernetes_kubectl_env }}"
+  register: kubernetes_master_join
+  changed_when: false
+  when:
+    - inventory_hostname == kubernetes_first_control_plane
+    - kubernetes_control_plane_group | length > 1
+    - kubernetes_certificate_key.stdout is defined
+
+- name: Передать команду присоединения всем мастерам
+  ansible.builtin.set_fact:
+    kubernetes_master_join_command: "{{ kubernetes_master_join.stdout_lines | last }}"
+  delegate_to: "{{ item }}"
+  delegate_facts: true
+  loop: "{{ kubernetes_control_plane_group }}"
+  when: kubernetes_master_join.stdout is defined
+  no_log: true
+
+- name: Присоединить остальные мастера
+  when:
+    - inventory_hostname in kubernetes_control_plane_group[1:]
+    - not kubernetes_admin_conf.stat.exists
+    - kubernetes_master_join_command is defined
+  block:
+    - name: Присоединить мастер к кластеру
+      ansible.builtin.command: "{{ kubernetes_master_join_command }}"
+      no_log: true
+      changed_when: true
+
+    - name: Показать результат присоединения
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} присоединён к control plane."
