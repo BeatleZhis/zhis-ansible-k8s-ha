@@ -1,0 +1,23 @@
+---
+- name: Установить пакеты Kubernetes
+  ansible.builtin.package:
+    name: "{{ kubernetes_packages }}"
+    state: present
+  notify: Restart kubelet
+
+- name: Установить containerd
+  ansible.builtin.package:
+    name: containerd
+    state: present
+
+# Иначе unattended-upgrades может обновить kubelet на минорную версию,
+# которую кластер не поддерживает.
+- name: Запретить автоматические обновления пакетов Kubernetes
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop:
+    - kubelet
+    - kubeadm
+    - kubectl
+  when: kubernetes_apt_hold | bool

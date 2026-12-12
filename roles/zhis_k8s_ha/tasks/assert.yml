@@ -1,0 +1,49 @@
+---
+# Проверки переменных. Подключается с тегом always, поэтому перед
+# render.yml, upgrade.yml и при запуске с отдельными тегами.
+# Заодно собирает служебные переменные, на которые опираются остальные задачи.
+
+- name: Собрать служебные переменные
+  ansible.builtin.set_fact:
+    kubernetes_cni_normalized: "{{ 'flannel' if kubernetes_cni in ['flannel', 'flanel'] else kubernetes_cni }}"
+    kubernetes_packages: >-
+      {{ ['kubelet', 'kubectl', 'kubeadm'] if not kubernetes_package_version
+         else ['kubelet=' ~ kubernetes_package_version ~ '-*',
+               'kubectl=' ~ kubernetes_package_version ~ '-*',
+               'kubeadm=' ~ kubernetes_package_version ~ '-*'] }}
+    kubernetes_control_plane_group: "{{ groups['kube_control_plane'] | default([]) }}"
+    kubernetes_node_group: "{{ groups['kube_node'] | default([]) }}"
+    kubernetes_is_control_plane: "{{ inventory_hostname in (groups['kube_control_plane'] | default([])) }}"
+    kubernetes_first_control_plane: "{{ (groups['kube_control_plane'] | default([]))[0] | default('') }}"
+
+- name: Проверить значения переменных
+  ansible.builtin.assert:
+    that:
+      - kubernetes_cni_normalized in ['flannel', 'calico']
+      - kubernetes_version is match('^[0-9]+\.[0-9]+$')
+      - vip_ip_masters | length > 0 or kubernetes_first_control_plane | length > 0
+      - kubernetes_cluster_name is match('^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$')
+    fail_msg: >-
+      Проверьте переменные: kubernetes_cni (flannel или calico),
+      kubernetes_version (например "1.33"), vip_ip_masters (например "192.168.1.100/24"),
+      kubernetes_cluster_name (строчные буквы, цифры, точки и дефисы).
+    quiet: true
+
+- name: Проверить, что хост состоит в группе kube_control_plane или kube_node
+  ansible.builtin.assert:
+    that:
+      - kubernetes_is_control_plane or inventory_hostname in kubernetes_node_group
+    fail_msg: "Хост {{ inventory_hostname }} не входит в группы kube_control_plane и kube_node."
+    quiet: true
+
+- name: Проверить, что сочетание Calico и IPv6 выбрано осознанно
+  ansible.builtin.assert:
+    that:
+      - kubernetes_calico_ipv6_allow_untested | bool
+    fail_msg: >-
+      Dual-stack IPv6 с Calico в этой роли не проверялся на реальном кластере.
+      Используйте flannel или поставьте kubernetes_calico_ipv6_allow_untested: true.
+    quiet: true
+  when:
+    - kubernetes_ipv6_enabled | bool
+    - kubernetes_cni_normalized == 'calico'

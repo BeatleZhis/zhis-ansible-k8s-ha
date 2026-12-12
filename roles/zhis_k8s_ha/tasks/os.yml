@@ -1,0 +1,65 @@
+---
+# Подготовка ОС: модули ядра, sysctl, swap и проверки IPv6.
+
+- name: Проверить, что на хосте есть IPv6 для dual-stack
+  when: kubernetes_ipv6_enabled | bool
+  block:
+    - name: Получить IPv6-маршрут по умолчанию
+      ansible.builtin.command: ip -6 route show default
+      register: kubernetes_ipv6_default_route
+      changed_when: false
+
+    - name: Убедиться, что есть глобальный IPv6-адрес и маршрут по умолчанию
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['default_ipv6'] is defined
+          - ansible_facts['default_ipv6'].address is defined
+          - ansible_facts['default_ipv6'].address is not match('^fe80:')
+          - kubernetes_ipv6_default_route.stdout | length > 0
+        fail_msg: >-
+          kubernetes_ipv6_enabled: true, но на {{ inventory_hostname }} нет глобального
+          IPv6-адреса или IPv6-маршрута по умолчанию. Без них Flannel не поднимет dual-stack.
+        quiet: true
+
+- name: Загрузить модули ядра
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+  loop:
+    - br_netfilter
+    - overlay
+
+- name: Загружать модули ядра при старте
+  ansible.builtin.copy:
+    content: "{{ item }}"
+    dest: "/etc/modules-load.d/{{ item }}.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - br_netfilter
+    - overlay
+
+# net.ipv6.conf.all.forwarding включает Flannel сам, когда в его конфиге
+# EnableIPv6; здесь значение закрепляется, чтобы пережить перезагрузку.
+- name: Настроить проброс пакетов
+  ansible.posix.sysctl:
+    name: "{{ item }}"
+    value: "1"
+    state: present
+    sysctl_set: true
+  loop: >-
+    {{ ['net.ipv4.ip_forward', 'net.bridge.bridge-nf-call-iptables']
+        + (['net.ipv6.conf.all.forwarding', 'net.bridge.bridge-nf-call-ip6tables']
+           if kubernetes_ipv6_enabled | bool else []) }}
+
+- name: Отключить swap
+  ansible.builtin.command: swapoff -a
+  changed_when: false
+
+- name: Отключить swap в fstab
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^(\s*)([^#\n]+\s+)(\w+\s+)swap(\s+.*)$'
+    replace: '#\1\2\3swap\4'
+    backup: true

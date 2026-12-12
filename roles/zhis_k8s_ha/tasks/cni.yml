@@ -1,0 +1,27 @@
+---
+# Выполняется на первом мастере после инициализации кластера.
+
+- name: Сохранить манифест metrics-server
+  ansible.builtin.template:
+    src: metrics-server.yaml.j2
+    dest: /tmp/zhis_k8s_metrics_server.yaml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Установить metrics-server
+  ansible.builtin.command: kubectl apply -f /tmp/zhis_k8s_metrics_server.yaml
+  environment: "{{ kubernetes_kubectl_env }}"
+  register: kubernetes_metrics_server_apply
+  until: kubernetes_metrics_server_apply.rc == 0
+  retries: 12
+  delay: 5
+  changed_when: "' unchanged' not in kubernetes_metrics_server_apply.stdout"
+
+- name: Установить CNI flannel
+  ansible.builtin.include_tasks: cni_flannel.yml
+  when: kubernetes_cni_normalized == 'flannel'
+
+- name: Установить CNI calico
+  ansible.builtin.include_tasks: cni_calico.yml
+  when: kubernetes_cni_normalized == 'calico'

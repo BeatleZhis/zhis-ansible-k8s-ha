@@ -1,0 +1,21 @@
+---
+# Точка входа для проверок и разработки: рендерит шаблоны роли
+# в kubernetes_render_dir, ничего не меняя на хосте.
+# Пример использования — в tests/render.yml.
+
+- name: Проверить переменные
+  ansible.builtin.import_tasks: assert.yml
+
+- name: Создать каталог для отрендеренных файлов
+  ansible.builtin.file:
+    path: "{{ kubernetes_render_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Отрендерить шаблоны
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ kubernetes_render_dir }}/{{ item }}"
+    mode: "0644"
+  loop: "{{ kubernetes_render_templates }}"
+  changed_when: false

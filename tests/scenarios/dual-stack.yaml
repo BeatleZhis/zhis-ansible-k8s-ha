@@ -1,0 +1,7 @@
+---
+# Dual-stack IPv6, имя кластера и закреплённые версии.
+vip_ip_masters: "192.168.1.100/24"
+kubernetes_ipv6_enabled: true
+kubernetes_cluster_name: homelab
+kubernetes_version_kubeadm: "1.33.7"
+kubernetes_package_version: "1.33.7"

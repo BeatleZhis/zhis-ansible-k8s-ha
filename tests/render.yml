@@ -1,0 +1,20 @@
+---
+# tasks_from в блоке roles: игнорируется, поэтому роль подключается задачей.
+- name: Отрендерить шаблоны роли для проверки
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    kubernetes_render_dir: "{{ playbook_dir }}/out/{{ kubernetes_render_scenario | default('default') }}"
+    kubernetes_render_templates:
+      - kubeadm-config.yaml
+      - flannel.yaml
+      - calico-installation.yaml
+      - containerd-config.toml
+      - keepalived.conf
+      - metrics-server.yaml
+  tasks:
+    - name: Отрендерить шаблоны роли
+      ansible.builtin.import_role:
+        name: zhis_k8s_ha
+        tasks_from: render.yml

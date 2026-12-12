@@ -1,0 +1,38 @@
+---
+- name: Создать каталог .kube для пользователя
+  ansible.builtin.file:
+    path: "{{ kubernetes_kubectl_user_dir }}/.kube"
+    state: directory
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0750"
+
+# admin.conf читается от root и записывается от имени пользователя:
+# копирование через remote_src не сможет прочитать файл с правами 0600.
+- name: Прочитать admin.conf
+  ansible.builtin.slurp:
+    src: /etc/kubernetes/admin.conf
+  register: kubernetes_admin_conf_content
+
+- name: Скопировать admin.conf пользователю
+  ansible.builtin.copy:
+    content: "{{ kubernetes_admin_conf_content.content | b64decode }}"
+    dest: "{{ kubernetes_kubectl_user_dir }}/.kube/config"
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0600"
+  no_log: true
+
+- name: Настроить KUBECONFIG в bashrc
+  ansible.builtin.blockinfile:
+    path: "{{ kubernetes_kubectl_user_dir }}/.bashrc"
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    create: true
+    mode: "0644"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK - KUBERNETES CONFIG"
+    block: |
+      export KUBECONFIG=~/.kube/config
+      source <(kubectl completion bash)
+      alias k=kubectl
+      complete -o default -F __start_kubectl k

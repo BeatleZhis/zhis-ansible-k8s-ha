@@ -1,0 +1,28 @@
+---
+# Базовая установка Calico.
+# https://docs.tigera.io/calico/latest/reference/installation/api#operator.tigera.io/v1.Installation
+apiVersion: operator.tigera.io/v1
+kind: Installation
+metadata:
+  name: default
+spec:
+  calicoNetwork:
+    ipPools:
+{% for kubernetes_calico_pool in kubernetes_calico_ip_pools %}
+    - name: {{ kubernetes_calico_pool.name }}
+      blockSize: {{ kubernetes_calico_pool.block_size }}
+      cidr: {{ kubernetes_calico_pool.cidr }}
+      encapsulation: {{ kubernetes_calico_encapsulation }}
+      natOutgoing: Enabled
+      nodeSelector: all()
+{% endfor %}
+
+---
+
+# API-сервер Calico.
+# https://docs.tigera.io/calico/latest/reference/installation/api#operator.tigera.io/v1.APIServer
+apiVersion: operator.tigera.io/v1
+kind: APIServer
+metadata:
+  name: default
+spec: {}

@@ -1,0 +1,145 @@
+---
+# =====================================================================
+# Версия и пакеты Kubernetes
+# =====================================================================
+
+# Минорная версия Kubernetes. Из неё собирается адрес apt-репозитория.
+kubernetes_version: "1.33"
+
+# Патч-версия kubelet, kubeadm и kubectl, например "1.33.7".
+# Пусто — последний патч минорной версии из репозитория.
+kubernetes_package_version: ""
+
+# Версия, которую kubeadm записывает в ClusterConfiguration (kubernetesVersion).
+# Пусто — версия установленного kubeadm.
+kubernetes_version_kubeadm: ""
+
+# Имя кластера. Попадает в ClusterConfiguration и в kubeconfig:
+# для имени "homelab" контекст будет "kubernetes-admin@homelab".
+kubernetes_cluster_name: "kubernetes"
+
+# Если pkgs.k8s.io недоступен, подойдёт зеркало Яндекса:
+# kubernetes_apt_repository: "https://mirror.yandex.ru/mirrors/pkgs.k8s.io/core/stable/v{{ kubernetes_version }}/deb"
+kubernetes_apt_repository: "https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_version }}/deb"
+
+# Образ pause в containerd. По умолчанию совпадает с тем, который ждёт kubeadm.
+kubernetes_pause_image: "registry.k8s.io/pause:3.10"
+
+# Запретить apt обновлять kubelet, kubeadm и kubectl без участия роли.
+kubernetes_apt_hold: true
+
+# =====================================================================
+# Control plane endpoint
+# =====================================================================
+
+# VIP keepalived на мастерах, адрес с маской: "192.168.1.100/24".
+# Пусто — endpoint будет указывать на первый мастер из инвентаря.
+vip_ip_masters: ""
+
+kubernetes_control_plane_port: 6443
+
+# Идентификатор VRRP-инстанса keepalived. Должен различаться у кластеров в одном L2-сегменте.
+kubernetes_keepalived_virtual_router_id: 60
+
+# =====================================================================
+# Сеть подов и сервисов
+# =====================================================================
+
+# "flannel" или "calico". Прежнее значение "flanel" тоже принимается.
+kubernetes_cni: "flannel"
+
+kubernetes_pod_subnet: "10.244.0.0/16"
+kubernetes_service_subnet: "10.96.0.0/16"
+
+# Dual-stack IPv6. На каждой ноде должны быть глобальный IPv6-адрес
+# и IPv6-маршрут по умолчанию, иначе роль остановится с ошибкой.
+kubernetes_ipv6_enabled: false
+
+# ULA для подов: kubeadm выдаёт каждой ноде /64 из этой сети.
+kubernetes_pod_subnet_ipv6: "fd00:10:244::/56"
+
+# Для сервисов: префикс не длиннее /108.
+kubernetes_service_subnet_ipv6: "fd00:10:96::/108"
+
+# Dual-stack IPv6 с Calico в этой роли не проверялся на реальном кластере.
+# Чтобы всё равно продолжить с Calico, поставьте true.
+kubernetes_calico_ipv6_allow_untested: false
+
+kubernetes_flannel_version: "v0.26.2"
+kubernetes_flannel_cni_plugin_version: "v1.6.0-flannel1"
+
+# Манифест оператора Tigera для установки Calico.
+kubernetes_calico_manifest_url: "https://raw.githubusercontent.com/projectcalico/calico/v3.30.3/manifests/tigera-operator.yaml"
+
+kubernetes_calico_encapsulation: "VXLANCrossSubnet"
+
+# Пулы Calico. Пул IPv6 добавляется сам при kubernetes_ipv6_enabled: true.
+kubernetes_calico_ip_pools: >-
+  {{ [{'name': 'default-ipv4-ippool', 'block_size': 26, 'cidr': kubernetes_pod_subnet}]
+      + ([{'name': 'default-ipv6-ippool', 'block_size': 122, 'cidr': kubernetes_pod_subnet_ipv6}]
+         if kubernetes_ipv6_enabled | bool else []) }}
+
+kubernetes_metrics_server_version: "v0.7.2"
+
+# =====================================================================
+# kubeadm
+# =====================================================================
+
+# Куда на первом мастере сохраняется отрендеренный конфиг kubeadm.
+kubernetes_kubeadm_config_path: "/etc/kubernetes/kubeadm-config.yaml"
+
+# Флаги kubeadm init, допустимые вместе с --config, например
+# "--skip-phases=addon/coredns". Подсети задаются в
+# kubernetes_config_cluster_configuration, а не здесь.
+kubernetes_kubeadm_init_extra_opts: ""
+
+# Пусто — адрес интерфейса по умолчанию.
+kubernetes_apiserver_advertise_address: ""
+
+# kubectl для пользователя, под которым Ansible заходит на мастер.
+kubernetes_kubectl_user_dir: "{{ ansible_facts['user_dir'] }}"
+
+# Печатать admin.conf в выводе playbook после установки.
+kubernetes_print_kubeconfig: true
+
+kubernetes_config_init_configuration:
+  localAPIEndpoint:
+    advertiseAddress: "{{ kubernetes_apiserver_advertise_address | default(ansible_facts['default_ipv4'].address, true) }}"
+
+# Список подсетей в том виде, в каком их ждёт kubeadm: через запятую.
+kubernetes_pod_subnets: "{{ ([kubernetes_pod_subnet] + ([kubernetes_pod_subnet_ipv6] if kubernetes_ipv6_enabled | bool else [])) | join(',') }}"
+kubernetes_service_subnets: "{{ ([kubernetes_service_subnet] + ([kubernetes_service_subnet_ipv6] if kubernetes_ipv6_enabled | bool else [])) | join(',') }}"
+
+kubernetes_control_plane_endpoint: >-
+  {{ (vip_ip_masters | split('/'))[0] ~ ':' ~ kubernetes_control_plane_port if vip_ip_masters
+     else hostvars[groups['kube_control_plane'][0]].ansible_host ~ ':' ~ kubernetes_control_plane_port }}
+
+kubernetes_config_cluster_configuration:
+  clusterName: "{{ kubernetes_cluster_name }}"
+  controlPlaneEndpoint: "{{ kubernetes_control_plane_endpoint }}"
+  networking:
+    podSubnet: "{{ kubernetes_pod_subnets }}"
+    serviceSubnet: "{{ kubernetes_service_subnets }}"
+
+# Драйвер cgroup должен совпадать с containerd: в containerd-config.toml.j2 это systemd.
+kubernetes_config_kubelet_configuration:
+  cgroupDriver: systemd
+
+# Пусто — kubeadm соберёт конфигурацию kube-proxy сам.
+kubernetes_config_kube_proxy_configuration: {}
+
+# Окружение для kubectl на мастерах.
+kubernetes_kubectl_env:
+  KUBECONFIG: /etc/kubernetes/admin.conf
+
+# =====================================================================
+# Обновление версии (upgrade.yaml)
+# =====================================================================
+
+# Патч-версия, на которую обновляется кластер. Задаётся при запуске:
+# -e kubernetes_version=1.34 -e kubernetes_upgrade_version=1.34.1
+kubernetes_upgrade_version: ""
+
+# Дополнительные флаги kubectl drain, например "--disable-eviction",
+# если PodDisruptionBudget не даёт вывести ноду из работы.
+kubernetes_upgrade_drain_options: ""

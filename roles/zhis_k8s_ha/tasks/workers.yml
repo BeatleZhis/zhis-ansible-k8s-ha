@@ -1,0 +1,44 @@
+---
+# Команда присоединения выпускается на первом мастере и раздаётся воркерам.
+# Уже присоединённые ноды пропускаются по списку из kubectl get nodes.
+
+- name: Получить команду присоединения для воркеров
+  ansible.builtin.command: kubeadm token create --print-join-command
+  environment: "{{ kubernetes_kubectl_env }}"
+  register: kubernetes_worker_join
+  changed_when: false
+  when: inventory_hostname == kubernetes_first_control_plane
+
+- name: Получить список нод кластера
+  ansible.builtin.command: kubectl get nodes -o custom-columns=NAME:.metadata.name --no-headers
+  environment: "{{ kubernetes_kubectl_env }}"
+  register: kubernetes_nodes_result
+  changed_when: false
+  when: inventory_hostname == kubernetes_first_control_plane
+
+- name: Передать команду присоединения и список нод воркерам
+  ansible.builtin.set_fact:
+    kubernetes_worker_join_command: "{{ kubernetes_worker_join.stdout_lines | last }}"
+    kubernetes_joined_nodes: "{{ kubernetes_nodes_result.stdout_lines }}"
+  delegate_to: "{{ item }}"
+  delegate_facts: true
+  loop: "{{ kubernetes_node_group }}"
+  when:
+    - kubernetes_worker_join.stdout is defined
+    - kubernetes_nodes_result.stdout is defined
+  no_log: true
+
+- name: Присоединить воркеры
+  when:
+    - inventory_hostname in kubernetes_node_group
+    - kubernetes_worker_join_command is defined
+    - inventory_hostname not in kubernetes_joined_nodes
+  block:
+    - name: Присоединить воркер к кластеру
+      ansible.builtin.command: "{{ kubernetes_worker_join_command }}"
+      no_log: true
+      changed_when: true
+
+    - name: Показать результат присоединения
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} присоединён к кластеру."
