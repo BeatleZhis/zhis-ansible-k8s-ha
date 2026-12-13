@@ -42,6 +42,7 @@ for scenario in ("ipv4", "dual-stack"):
           "kubeadm.k8s.io/v1beta4")
     cluster = kubeadm[1]
     check(f"{scenario}: имя ноды", kubeadm[0]["nodeRegistration"]["name"], "localhost")
+    check(f"{scenario}: advertiseAddress", kubeadm[0]["localAPIEndpoint"]["advertiseAddress"], "192.168.1.101")
     check(f"{scenario}: clusterName", cluster["clusterName"], "homelab" if dual else "kubernetes")
     check(f"{scenario}: controlPlaneEndpoint", cluster["controlPlaneEndpoint"], "192.168.1.100:6443")
     check(f"{scenario}: podSubnet", cluster["networking"]["podSubnet"],
@@ -77,6 +78,9 @@ for scenario in ("ipv4", "dual-stack"):
     check(f"{scenario}: keepalived VIP",
           [line.strip() for line in keepalived.splitlines() if "192.168.1.100" in line],
           ["192.168.1.100/24"])
+    check(f"{scenario}: интерфейс keepalived",
+          [line.strip() for line in keepalived.splitlines() if line.strip().startswith("interface ")],
+          ["interface eth0"])
 
     metrics = documents(out / "metrics-server.yaml")
     check(f"{scenario}: образ metrics-server", by_kind(metrics, "Deployment")["spec"]["template"]["spec"]

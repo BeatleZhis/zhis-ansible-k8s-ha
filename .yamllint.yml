@@ -2,10 +2,19 @@
 extends: default
 ignore: |
   tests/out/
+  .ansible/
+  .venv/
+  .pip-cache/
 rules:
   line-length:
     max: 180
   truthy: disable
   comments-indentation: disable
+  # Требования ansible-lint к конфигу yamllint.
   braces:
     max-spaces-inside: 1
+  comments:
+    min-spaces-from-content: 1
+  octal-values:
+    forbid-implicit-octal: true
+    forbid-explicit-octal: true

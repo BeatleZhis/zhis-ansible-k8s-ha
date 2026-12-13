@@ -15,11 +15,11 @@
   ansible.builtin.assert:
     that:
       - kubernetes_upgrade_version is defined
-      - kubernetes_upgrade_version | length > 0
+      - kubernetes_upgrade_version is match('^' ~ kubernetes_version ~ '\.[0-9]+$')
     fail_msg: >-
-      Укажите версию: ansible-playbook upgrade.yaml -e kubernetes_version=1.34
-      -e kubernetes_upgrade_version=1.34.1. Обновляться можно только на одну
-      минорную версию за проход.
+      Укажите согласованную версию: ansible-playbook upgrade.yml -e kubernetes_version=1.34
+      -e kubernetes_upgrade_version=1.34.1. Минорная часть в kubernetes_version
+      задаёт apt-репозиторий и должна совпадать с kubernetes_upgrade_version.
     quiet: true
 
 - name: Узнать текущую версию kubelet

@@ -1,3 +1,6 @@
 ---
 # Кластер только с IPv4 — значения по умолчанию.
 vip_ip_masters: "192.168.1.100/24"
+# Не зависят от сетевых фактов машины, на которой идёт рендер.
+kubernetes_apiserver_advertise_address: "192.168.1.101"
+kubernetes_keepalived_interface: "eth0"
