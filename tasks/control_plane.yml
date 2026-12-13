@@ -54,6 +54,13 @@
         path: "{{ kubernetes_kubeadm_config_path }}.init"
         state: absent
 
+    # Ключ запоминается фактом: зарегистрированный результат перезаписывается
+    # пропущенной задачей повторной загрузки сертификатов ниже.
+    - name: Запомнить ключ, которым зашифрованы сертификаты в кластере
+      ansible.builtin.set_fact:
+        kubernetes_join_certificate_key: "{{ kubernetes_certificate_key.stdout | trim }}"
+      no_log: true
+
     - name: Показать вывод kubeadm init
       ansible.builtin.debug:
         msg: "{{ kubernetes_init.stdout_lines }}"
@@ -78,17 +85,22 @@
       environment: "{{ kubernetes_kubectl_env }}"
       changed_when: true
 
+    - name: Запомнить ключ, которым зашифрованы сертификаты в кластере
+      ansible.builtin.set_fact:
+        kubernetes_join_certificate_key: "{{ kubernetes_certificate_key.stdout | trim }}"
+      no_log: true
+
 - name: Получить команду присоединения для мастеров
   ansible.builtin.command: >-
     kubeadm token create --print-join-command
-    --certificate-key {{ kubernetes_certificate_key.stdout | trim }}
+    --certificate-key {{ kubernetes_join_certificate_key }}
   environment: "{{ kubernetes_kubectl_env }}"
   register: kubernetes_master_join
   changed_when: false
   when:
     - inventory_hostname == kubernetes_first_control_plane
     - kubernetes_control_plane_group | length > 1
-    - kubernetes_certificate_key.stdout is defined
+    - kubernetes_join_certificate_key is defined
 
 - name: Передать команду присоединения всем мастерам
   ansible.builtin.set_fact:
