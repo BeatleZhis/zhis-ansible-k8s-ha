@@ -1,0 +1,63 @@
+---
+# Один сценарий защиты установки. item:
+#   name    — название; version — запрашиваемая минорная версия;
+#   package — запрошенный патч; kubelet — что отвечает kubelet, пусто — kubelet нет;
+#   admin   — есть ли admin.conf; config — другой файл конфига, если нужен;
+#   pass    — должна ли защита пройти;
+#   existing и package_expected — какую версию и патч она должна запомнить.
+
+- name: Сбросить результат сценария
+  ansible.builtin.set_fact:
+    kubernetes_guard_case_passed: true
+    kubernetes_package_version: "{{ item.package | default('') }}"
+
+- name: Поставить kubelet-заглушку
+  ansible.builtin.copy:
+    content: |
+      #!/bin/sh
+      echo "Kubernetes v{{ item.kubelet }}"
+    dest: /usr/local/bin/kubelet
+    mode: "0755"
+  when: item.kubelet | length > 0
+
+- name: Убрать kubelet
+  ansible.builtin.file:
+    path: /usr/local/bin/kubelet
+    state: absent
+  when: item.kubelet | length == 0
+
+- name: Задать наличие admin.conf
+  ansible.builtin.file:
+    path: /etc/kubernetes/admin.conf
+    state: "{{ 'touch' if item.admin | bool else 'absent' }}"
+    mode: "0600"
+
+- name: Запустить защиту установки
+  block:
+    - name: Запустить защиту установки
+      ansible.builtin.import_tasks: "{{ kubernetes_guard_task_file }}"
+      vars:
+        kubernetes_version: "{{ item.version }}"
+        kubernetes_kubeadm_config_path: "{{ item.config | default(kubernetes_guard_config_default) }}"
+  rescue:
+    - name: Защита отказала
+      ansible.builtin.set_fact:
+        kubernetes_guard_case_passed: false
+
+- name: Сверить сценарий с ожиданием
+  ansible.builtin.set_fact:
+    kubernetes_guard_case_ok: >-
+      {{ kubernetes_guard_case_passed == item.pass
+         and (not item.pass
+             or (kubernetes_existing_version == item.existing
+                 and kubernetes_package_version == (item.package_expected | default(item.package | default(''))))) }}
+
+- name: Запомнить текст результата
+  ansible.builtin.set_fact:
+    kubernetes_guard_results: >-
+      {{ kubernetes_guard_results + [dict(
+           name=item.name,
+           ok=kubernetes_guard_case_ok | bool,
+           text=item.name ~ ': защита ' ~ ('прошла' if kubernetes_guard_case_passed else 'отказала')
+                ~ ', версия ' ~ (kubernetes_existing_version | default('?'))
+                ~ ', пакеты ' ~ kubernetes_package_version)] }}

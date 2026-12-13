@@ -33,3 +33,4 @@ test:
     - tests/kubeadm_phases.sh ipv4
     - rm -rf /etc/kubernetes /var/lib/kubelet
     - tests/kubeadm_phases.sh dual-stack
+    - make guard-check

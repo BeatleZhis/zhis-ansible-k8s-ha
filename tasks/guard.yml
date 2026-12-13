@@ -38,18 +38,31 @@
   failed_when: false
   when: kubernetes_existing_admin_conf.stat.exists
 
+# Конфиг kubeadm состоит из нескольких документов: параметры кластера лежат
+# в ClusterConfiguration.
+- name: Выбрать описание кластера из конфигурации kubeadm
+  ansible.builtin.set_fact:
+    kubernetes_existing_cluster_documents: >-
+      {{ kubernetes_existing_config_raw.content | default('') | b64decode | from_yaml_all
+         | selectattr('kind', 'defined') | selectattr('kind', 'equalto', 'ClusterConfiguration') | list }}
+  run_once: true
+
+- name: Запомнить описание кластера из конфигурации kubeadm
+  ansible.builtin.set_fact:
+    kubernetes_existing_cluster_config: >-
+      {{ kubernetes_existing_cluster_documents | first
+         if kubernetes_existing_cluster_documents | length > 0 else {} }}
+  run_once: true
+
 - name: Запомнить параметры установленного кластера
   ansible.builtin.set_fact:
     kubernetes_existing_version: >-
       {{ (kubernetes_existing_kubelet.stdout | default('')) | regex_replace('^[A-Za-z]+ v?', '')
          if kubernetes_existing_admin_conf.stat.exists else '' }}
     kubernetes_existing_cluster_name: "{{ kubernetes_existing_cluster_config.clusterName | default('') }}"
-    kubernetes_existing_pod_subnet: "{{ kubernetes_existing_networking.podSubnet | default('') }}"
-    kubernetes_existing_service_subnet: "{{ kubernetes_existing_networking.serviceSubnet | default('') }}"
+    kubernetes_existing_pod_subnet: "{{ (kubernetes_existing_cluster_config.networking | default({})).podSubnet | default('') }}"
+    kubernetes_existing_service_subnet: "{{ (kubernetes_existing_cluster_config.networking | default({})).serviceSubnet | default('') }}"
   run_once: true
-  vars:
-    kubernetes_existing_cluster_config: "{{ kubernetes_existing_config_raw.content | default('') | b64decode | from_yaml | default({}, true) }}"
-    kubernetes_existing_networking: "{{ kubernetes_existing_cluster_config.networking | default({}) }}"
 
 - name: Не менять минорную версию установленного кластера установкой
   ansible.builtin.assert:
