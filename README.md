@@ -151,6 +151,7 @@ Dual-stack IPv6 с Calico не проверялся на реальном кла
 | `kubernetes_pod_subnet`                  | `10.244.0.0/16`               | Подсеть подов IPv4.                                        |
 | `kubernetes_service_subnet`              | `10.96.0.0/16`                | Подсеть сервисов IPv4.                                     |
 | `kubernetes_ipv6_enabled`                | `false`                       | Включить dual-stack.                                       |
+| `kubernetes_ipv6_router_solicit_interval` | `60`                          | Как часто запрашивать объявление роутера IPv6, секунды. 0 — никогда. |
 | `kubernetes_pod_subnet_ipv6`             | `fd00:10:244::/56`            | Подсеть подов IPv6, нода получает `/64`.                   |
 | `kubernetes_service_subnet_ipv6`         | `fd00:10:96::/108`            | Подсеть сервисов IPv6, префикс не длиннее `/108`.          |
 | `kubernetes_calico_ipv6_allow_untested`  | `false`                       | Разрешить Calico с IPv6, хотя это не проверялось вживую.   |

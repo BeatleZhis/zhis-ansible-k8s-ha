@@ -95,19 +95,72 @@
   check_mode: false
   when: kubernetes_ipv6_enabled | bool
 
+- name: Запомнить интерфейсы с IPv6 от роутера
+  ansible.builtin.set_fact:
+    kubernetes_ipv6_ra_interfaces: >-
+      {{ kubernetes_ipv6_dynamic_addresses.stdout_lines
+         | map('regex_replace', '^[0-9]+: (\S+) .*$', '\1') | list
+         + kubernetes_ipv6_ra_routes.stdout_lines | select('search', ' dev ')
+         | map('regex_replace', '.* dev (\S+).*$', '\1') | list
+         | unique }}
+  when: kubernetes_ipv6_enabled | bool
+
 - name: Принимать объявления роутера IPv6 на этих интерфейсах
   ansible.posix.sysctl:
     name: "net.ipv6.conf.{{ item }}.accept_ra"
     value: "2"
     state: present
     sysctl_set: true
-  loop: >-
-    {{ kubernetes_ipv6_dynamic_addresses.stdout_lines
-       | map('regex_replace', '^[0-9]+: (\S+) .*$', '\1') | list
-       + kubernetes_ipv6_ra_routes.stdout_lines | select('search', ' dev ')
-       | map('regex_replace', '.* dev (\S+).*$', '\1') | list
-       | unique }}
+  loop: "{{ kubernetes_ipv6_ra_interfaces | default([]) }}"
   when: kubernetes_ipv6_enabled | bool
+
+# Роутер может слать объявления реже, чем истекает время предпочтительности
+# адреса: тогда адрес стареет между объявлениями, и ядро выбирает источником
+# локальный адрес Flannel. Запрос объявления по расписанию обновляет адрес.
+- name: Установить rdisc6
+  ansible.builtin.package:
+    name: ndisc6
+    state: present
+  when:
+    - kubernetes_ipv6_enabled | bool
+    - kubernetes_ipv6_router_solicit_interval | int > 0
+    - kubernetes_ipv6_ra_interfaces | default([]) | length > 0
+
+- name: Сохранить службу запроса объявлений роутера
+  ansible.builtin.template:
+    src: ipv6-router-solicit@.service.j2
+    dest: /etc/systemd/system/ipv6-router-solicit@.service
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - kubernetes_ipv6_enabled | bool
+    - kubernetes_ipv6_router_solicit_interval | int > 0
+    - kubernetes_ipv6_ra_interfaces | default([]) | length > 0
+
+- name: Сохранить таймер запроса объявлений роутера
+  ansible.builtin.template:
+    src: ipv6-router-solicit@.timer.j2
+    dest: /etc/systemd/system/ipv6-router-solicit@.timer
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - kubernetes_ipv6_enabled | bool
+    - kubernetes_ipv6_router_solicit_interval | int > 0
+    - kubernetes_ipv6_ra_interfaces | default([]) | length > 0
+
+- name: Запрашивать объявление роутера по расписанию
+  ansible.builtin.systemd_service:
+    name: "ipv6-router-solicit@{{ item }}.timer"
+    state: started
+    enabled: true
+    daemon_reload: true
+  loop: "{{ kubernetes_ipv6_ra_interfaces | default([]) }}"
+  when:
+    - kubernetes_ipv6_enabled | bool
+    - kubernetes_ipv6_router_solicit_interval | int > 0
+    - kubernetes_ipv6_ra_interfaces | default([]) | length > 0
 
 - name: Отключить swap
   ansible.builtin.command: swapoff -a

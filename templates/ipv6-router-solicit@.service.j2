@@ -1,0 +1,10 @@
+[Unit]
+Description=Request an IPv6 Router Advertisement on %i
+Documentation=file://{{ kubernetes_kubeadm_config_path | dirname }}/..
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Роутер может не ответить: это не ошибка, следующая попытка — по таймеру.
+ExecStart=/bin/sh -c '/usr/bin/rdisc6 -1 -q -w 5000 %i || true'

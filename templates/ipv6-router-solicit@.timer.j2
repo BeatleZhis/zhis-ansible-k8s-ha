@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep the IPv6 address on %i fresh
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec={{ kubernetes_ipv6_router_solicit_interval }}s
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
