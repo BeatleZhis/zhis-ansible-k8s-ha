@@ -33,6 +33,40 @@
   ansible.builtin.set_fact:
     kubernetes_upgrade_needed: "{{ 'v' ~ kubernetes_upgrade_version != (kubernetes_kubelet_version.stdout | regex_replace('^Kubernetes\\s+', '')) }}"
 
+# Если запуск оборвался после drain, нода остаётся выведенной из работы,
+# а её kubelet уже нужной версии. Отметка на ноде показывает, что вывела её
+# эта роль, а не администратор: по ней повторный запуск возвращает ноду.
+- name: Узнать отметки ноды
+  ansible.builtin.command: >-
+    kubectl get node {{ inventory_hostname }} --output jsonpath='{.metadata.annotations}'
+  environment: "{{ kubernetes_kubectl_env }}"
+  delegate_to: "{{ kubernetes_first_control_plane }}"
+  register: kubernetes_node_annotations
+  changed_when: false
+  check_mode: false
+
+- name: Вернуть в работу ноду, оставленную прошлым запуском
+  when:
+    - not kubernetes_upgrade_needed | bool
+    - kubernetes_upgrade_drain_annotation in kubernetes_node_annotations.stdout
+  block:
+    - name: Вернуть ноду в работу
+      ansible.builtin.command: kubectl uncordon {{ inventory_hostname }}
+      environment: "{{ kubernetes_kubectl_env }}"
+      delegate_to: "{{ kubernetes_first_control_plane }}"
+      register: kubernetes_uncordon_left
+      until: kubernetes_uncordon_left.rc == 0
+      retries: 6
+      delay: 10
+      changed_when: true
+
+    - name: Снять отметку о drain
+      ansible.builtin.command: >-
+        kubectl annotate node {{ inventory_hostname }} {{ kubernetes_upgrade_drain_annotation }}-
+      environment: "{{ kubernetes_kubectl_env }}"
+      delegate_to: "{{ kubernetes_first_control_plane }}"
+      changed_when: true
+
 - name: Обновить ноду
   when: kubernetes_upgrade_needed | bool
   block:
@@ -178,6 +212,15 @@
           и не пересоздадутся: {{ kubernetes_unmanaged_pods }}
       when: kubernetes_unmanaged_pods | length > 0
 
+    - name: Отметить ноду как выведенную обновлением
+      ansible.builtin.command: >-
+        kubectl annotate node {{ inventory_hostname }}
+        {{ kubernetes_upgrade_drain_annotation }}=true --overwrite
+      environment: "{{ kubernetes_kubectl_env }}"
+      delegate_to: "{{ kubernetes_first_control_plane }}"
+      register: kubernetes_drain_mark
+      changed_when: "' unchanged' not in (kubernetes_drain_mark.stdout ~ kubernetes_drain_mark.stderr)"
+
     - name: Перевести ноду в обслуживание
       ansible.builtin.command: >-
         kubectl drain {{ inventory_hostname }}
@@ -200,6 +243,19 @@
 
     - name: Применить обработчики
       ansible.builtin.meta: flush_handlers
+
+    # После перезапуска kubelet статические поды control plane на этой ноде
+    # перезапускаются вместе с ним. Если VIP держится на ней, API через
+    # endpoint кластера несколько секунд недоступен.
+    - name: Дождаться, пока API-сервер снова начнёт отвечать
+      ansible.builtin.command: kubectl get --raw=/readyz
+      environment: "{{ kubernetes_kubectl_env }}"
+      delegate_to: "{{ kubernetes_first_control_plane }}"
+      register: kubernetes_api_ready
+      until: kubernetes_api_ready.rc == 0
+      retries: 18
+      delay: 10
+      changed_when: false
 
     - name: Дождаться, пока нода снова станет Ready
       ansible.builtin.command: kubectl wait --for=condition=Ready --timeout=300s node/{{ inventory_hostname }}
@@ -228,7 +284,17 @@
       environment: "{{ kubernetes_kubectl_env }}"
       delegate_to: "{{ kubernetes_first_control_plane }}"
       register: kubernetes_uncordon
+      until: kubernetes_uncordon.rc == 0
+      retries: 6
+      delay: 10
       changed_when: "' already uncordoned' not in kubernetes_uncordon.stderr"
+
+    - name: Снять отметку о drain
+      ansible.builtin.command: >-
+        kubectl annotate node {{ inventory_hostname }} {{ kubernetes_upgrade_drain_annotation }}-
+      environment: "{{ kubernetes_kubectl_env }}"
+      delegate_to: "{{ kubernetes_first_control_plane }}"
+      changed_when: true
 
     # Если обновление оборвётся, пакеты останутся незаблокированными до повторного запуска.
     - name: Запретить автоматические обновления пакетов Kubernetes

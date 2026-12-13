@@ -148,3 +148,7 @@ kubernetes_upgrade_version: ""
 # поды: после drain они не пересоздадутся. При PodDisruptionBudget добавьте
 # --disable-eviction.
 kubernetes_upgrade_drain_options: "--force"
+
+# Отметка на ноде, пока она выведена из работы обновлением.
+# По ней повторный запуск возвращает в работу ноду, на которой прошлый запуск оборвался.
+kubernetes_upgrade_drain_annotation: "k8s-ha.zhis/upgrade-drained"

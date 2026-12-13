@@ -97,6 +97,10 @@ tasks:
 
 Повторный запуск после сбоя безопасен: если кластер уже на целевой версии, `kubeadm upgrade apply` пропускается, а ноды с прежним kubelet обновляются дальше.
 
+Если запуск оборвался после drain, нода остаётся выведенной из работы с отметкой на ней. Повторный запуск возвращает такую ноду в работу, если её kubelet уже нужной версии.
+
+После перезапуска kubelet на мастере его поды control plane перезапускаются вместе с ним, и API через VIP на несколько секунд недоступен. Роль ждёт готовности API перед возвратом ноды в работу.
+
 ## Dual-stack IPv6
 
 ```yaml
@@ -174,6 +178,7 @@ Dual-stack IPv6 с Calico не проверялся на реальном кла
 | `kubernetes_kubectl_env`            | `KUBECONFIG=/etc/kubernetes/admin.conf` | Окружение для `kubectl` на мастерах.                  |
 | `kubernetes_upgrade_version`        | `""`                                | Патч-версия обновления. Обязательна для плейбука обновления. |
 | `kubernetes_upgrade_drain_options`  | `"--force"`                         | Флаги `kubectl drain`. `--force` разрешает удалять поды без контроллера. При PodDisruptionBudget добавьте `--disable-eviction`. |
+| `kubernetes_upgrade_drain_annotation` | `k8s-ha.zhis/upgrade-drained`     | Отметка на ноде, пока обновление держит её выведенной из работы.          |
 
 Теги установки: `os`, `repo`, `packages`, `hosts`, `containerd`, `keepalived`, `control_plane`, `kubectl`, `cni`, `workers`, `wait`. Проверка переменных выполняется всегда.
 
