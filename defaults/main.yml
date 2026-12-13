@@ -143,6 +143,8 @@ kubernetes_kubectl_env:
 # -e kubernetes_version=1.34 -e kubernetes_upgrade_version=1.34.1
 kubernetes_upgrade_version: ""
 
-# Дополнительные флаги kubectl drain, например "--disable-eviction",
-# если PodDisruptionBudget не даёт вывести ноду из работы.
-kubernetes_upgrade_drain_options: ""
+# Флаги kubectl drain при обновлении. --force разрешает удалять поды без
+# контроллера, иначе drain останавливается на них. Это отладочные и однократные
+# поды: после drain они не пересоздадутся. При PodDisruptionBudget добавьте
+# --disable-eviction.
+kubernetes_upgrade_drain_options: "--force"

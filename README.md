@@ -93,6 +93,10 @@ tasks:
 
 Начиная с Kubernetes 1.34 `kubeadm upgrade apply` спрашивает подтверждение и ждёт ответа. Роль передаёт `--yes`, если установленная версия kubeadm его поддерживает.
 
+`kubectl drain` по умолчанию получает `--force`: иначе он останавливается на подах без контроллера. Такие поды удаляются и не пересоздаются, их список роль печатает до drain.
+
+Повторный запуск после сбоя безопасен: если кластер уже на целевой версии, `kubeadm upgrade apply` пропускается, а ноды с прежним kubelet обновляются дальше.
+
 ## Dual-stack IPv6
 
 ```yaml
@@ -169,7 +173,7 @@ Dual-stack IPv6 с Calico не проверялся на реальном кла
 | `kubernetes_print_kubeconfig`       | `true`                              | Печатать `admin.conf` в конце установки.                   |
 | `kubernetes_kubectl_env`            | `KUBECONFIG=/etc/kubernetes/admin.conf` | Окружение для `kubectl` на мастерах.                  |
 | `kubernetes_upgrade_version`        | `""`                                | Патч-версия обновления. Обязательна для плейбука обновления. |
-| `kubernetes_upgrade_drain_options`  | `""`                                | Дополнительные флаги `kubectl drain`, например `--disable-eviction`. |
+| `kubernetes_upgrade_drain_options`  | `"--force"`                         | Флаги `kubectl drain`. `--force` разрешает удалять поды без контроллера. При PodDisruptionBudget добавьте `--disable-eviction`. |
 
 Теги установки: `os`, `repo`, `packages`, `hosts`, `containerd`, `keepalived`, `control_plane`, `kubectl`, `cni`, `workers`, `wait`. Проверка переменных выполняется всегда.
 

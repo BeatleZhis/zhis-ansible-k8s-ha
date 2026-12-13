@@ -78,18 +78,48 @@
     # С Kubernetes 1.34 kubeadm upgrade apply спрашивает подтверждение и ждёт
     # ответа, чего в playbook не будет. Флаг --yes отключает вопрос; в версиях
     # до 1.34 такого флага нет, поэтому он добавляется только при поддержке.
+    # Повторный запуск после сбоя не должен гнать kubeadm upgrade apply заново:
+    # если кластер уже на целевой версии, обновляется только kubelet ноды.
+    - name: Узнать версию кластера по конфигу kubeadm
+      ansible.builtin.command: >-
+        kubectl --namespace kube-system get configmap kubeadm-config
+        --output jsonpath='{.data.ClusterConfiguration}'
+      environment: "{{ kubernetes_kubectl_env }}"
+      register: kubernetes_kubeadm_cluster_config
+      changed_when: false
+      check_mode: false
+      when: inventory_hostname == kubernetes_first_control_plane
+
+    - name: Разобрать конфиг кластера kubeadm
+      ansible.builtin.set_fact:
+        kubernetes_cluster_config: >-
+          {{ kubernetes_kubeadm_cluster_config.stdout | default('') | from_yaml | default({}, true) }}
+      when: inventory_hostname == kubernetes_first_control_plane
+
+    - name: Определить, нужно ли обновлять control plane кластера
+      ansible.builtin.set_fact:
+        kubernetes_cluster_upgrade_needed: >-
+          {{ kubernetes_cluster_config.kubernetesVersion | default('') | regex_replace('^v', '')
+             != kubernetes_upgrade_version }}
+      when: inventory_hostname == kubernetes_first_control_plane
+
     - name: Узнать, поддерживает ли kubeadm флаг --yes
       ansible.builtin.command: kubeadm upgrade apply --help
       register: kubernetes_kubeadm_apply_help
       changed_when: false
       check_mode: false
+      when:
+        - inventory_hostname == kubernetes_first_control_plane
+        - kubernetes_cluster_upgrade_needed | bool
 
     - name: Показать план обновления на первом мастере
       ansible.builtin.command: kubeadm upgrade plan v{{ kubernetes_upgrade_version }}
       environment: "{{ kubernetes_kubectl_env }}"
       register: kubernetes_upgrade_plan
       changed_when: false
-      when: inventory_hostname == kubernetes_first_control_plane
+      when:
+        - inventory_hostname == kubernetes_first_control_plane
+        - kubernetes_cluster_upgrade_needed | bool
 
     - name: Показать план обновления
       ansible.builtin.debug:
@@ -106,7 +136,9 @@
       changed_when: true
       retries: 3
       delay: 30
-      when: inventory_hostname == kubernetes_first_control_plane
+      when:
+        - inventory_hostname == kubernetes_first_control_plane
+        - kubernetes_cluster_upgrade_needed | bool
 
     - name: Обновить конфигурацию ноды на остальных мастерах и воркерах
       ansible.builtin.command: kubeadm upgrade node
@@ -116,6 +148,35 @@
       retries: 3
       delay: 30
       when: inventory_hostname != kubernetes_first_control_plane
+
+    # kubectl drain не удаляет поды без контроллера без --force. Это отладочные
+    # и однократные поды: после drain они не пересоздадутся, поэтому список
+    # печатается до удаления.
+    - name: Найти запущенные поды ноды без контроллера
+      ansible.builtin.command: >-
+        kubectl get pods --all-namespaces
+        --field-selector spec.nodeName={{ inventory_hostname }} --output json
+      environment: "{{ kubernetes_kubectl_env }}"
+      delegate_to: "{{ kubernetes_first_control_plane }}"
+      register: kubernetes_node_pods
+      changed_when: false
+      check_mode: false
+
+    - name: Определить поды ноды без контроллера
+      ansible.builtin.set_fact:
+        kubernetes_unmanaged_pods: >-
+          {{ kubernetes_node_pods.stdout | from_json
+             | selectattr('metadata.ownerReferences', 'undefined')
+             | rejectattr('status.phase', 'in', ['Succeeded', 'Failed'])
+             | rejectattr('metadata.name', 'match', '^(etcd|kube-apiserver|kube-controller-manager|kube-scheduler)-')
+             | map(attribute='metadata.name') | list }}
+
+    - name: Предупредить о подах без контроллера
+      ansible.builtin.debug:
+        msg: >-
+          Поды без контроллера на {{ inventory_hostname }} будут удалены drain
+          и не пересоздадутся: {{ kubernetes_unmanaged_pods }}
+      when: kubernetes_unmanaged_pods | length > 0
 
     - name: Перевести ноду в обслуживание
       ansible.builtin.command: >-
