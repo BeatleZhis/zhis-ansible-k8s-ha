@@ -1,35 +1,44 @@
-# zhis-ansible-k8s-ha
+# zhis_k8s_ha
 
-Роль Ansible для HA-кластера Kubernetes на kubeadm.
+Роль Ansible: HA-кластер Kubernetes на kubeadm с VIP от keepalived, containerd, Flannel или Calico, dual-stack IPv6 и обновлением версии.
 
 ![Схема раскатки](image.png)
 
-Без haproxy: endpoint контрольной плоскости — это VIP от keepalived, который держится на мастерах.
+Без haproxy: endpoint контрольной плоскости — это VIP, который держится на мастерах.
 
-## Что умеет
+Роль лежит в корне репозитория, как требует ansible-galaxy, поэтому подключается зависимостью.
 
-- HA-кластер из трёх мастеров и любого числа воркеров.
-- containerd, CNI на выбор: Flannel или Calico.
-- Dual-stack IPv4/IPv6: поды получают адреса обоих семейств и выходят в интернет по IPv6.
-- Имя кластера по вашему выбору.
-- Обновление Kubernetes по одной минорной версии за проход, с drain и uncordon каждой ноды.
+## Подключение как зависимости
 
-## Требования
+В своём проекте:
 
-- ansible-core не ниже 2.15 и коллекции из `requirements.yml`.
-- Debian 12 на всех нодах, SSH-доступ с sudo без пароля.
-- Тестировалось на образе `debian-12-generic-amd64.qcow2`.
-- Для dual-stack: на каждой ноде глобальный IPv6-адрес и IPv6-маршрут по умолчанию. Иначе роль остановится с ошибкой до каких-либо изменений.
+```yaml
+# requirements.yml
+collections:
+  - name: ansible.posix
+    version: ">=1.5.0"
+  - name: community.general
+    version: ">=7.0.0"
+
+roles:
+  - name: zhis_k8s_ha
+    src: https://github.com/BeatleZhis/zhis-ansible-k8s-ha.git
+    scm: git
+    version: main
+```
+
+```shell
+ansible-galaxy role install -r requirements.yml
+ansible-galaxy collection install -r requirements.yml
+```
+
+Для Ansible нужен ansible-core не ниже 2.15. `requirements.yml` с коллекциями лежит в корне репозитория.
 
 ## Инвентарь
 
 Нужны две группы: `kube_control_plane` и `kube_node`.
 
 ```ini
-[all:vars]
-ansible_private_key_file=~/.ssh/id_ed25519_servers
-ansible_user=debian
-
 [kube_control_plane]
 master1 ansible_host=192.168.1.101
 master2 ansible_host=192.168.1.102
@@ -40,28 +49,47 @@ worker1 ansible_host=192.168.1.201
 worker2 ansible_host=192.168.1.202
 ```
 
-Первый мастер из списка инициализирует кластер и становится MASTER в keepalived.
+Первый мастер из списка инициализирует кластер и становится MASTER в keepalived. Имена хостов должны совпадать с `hostname` на машинах.
 
-## Установка
+## Точки входа
 
-```shell
-ansible-galaxy collection install -r requirements.yml
-ansible-playbook main.yaml
-```
+| Файл задач    | Чем вызывается                              | Что делает                                                            |
+| ------------- | ------------------------------------------- | --------------------------------------------------------------------- |
+| `main.yml`    | плейбук с `hosts: all`                      | ОС, репозиторий, пакеты, containerd, keepalived, кластер, CNI        |
+| `upgrade.yml` | три плейбука с `serial: 1`, см. ниже        | `kubeadm upgrade`, drain, kubelet и kubectl, uncordon на одной ноде   |
+| `render.yml`  | `tests/render.yml`                          | Рендерит шаблоны в `kubernetes_render_dir`, ничего не меняя на хосте  |
 
-Переменные для своего кластера задаются в `main.yaml`:
+`tasks_from` в блоке `roles:` Ansible игнорирует, поэтому роль подключается задачей `ansible.builtin.import_role` с `tasks_from`.
+
+### Установка
 
 ```yaml
-vars:
-  vip_ip_masters: "192.168.1.100/24"
-  kubernetes_cni: flannel
-  kubernetes_ipv6_enabled: true
-  kubernetes_cluster_name: homelab
+- name: Развернуть HA-кластер Kubernetes
+  hosts: all
+  become: true
+  roles:
+    - zhis_k8s_ha
 ```
 
-Полный список переменных — в [README роли](roles/zhis_k8s_ha/README.md).
+Повторный запуск безопасен: инициализация и присоединение пропускаются для нод, которые уже в кластере.
 
-После установки playbook печатает `admin.conf`. На мастерах `kubectl` уже настроен для пользователя из `ansible_user`.
+### Обновление
+
+```shell
+ansible-playbook upgrade.yml -e kubernetes_version=1.34 -e kubernetes_upgrade_version=1.34.1
+```
+
+Обновление задаётся тремя плейбуками, потому что ansible-core не гарантирует порядок хостов внутри одного плейбука: первый мастер, затем остальные мастера по одному (`serial: 1`), затем воркеры по одному. В каждом плейбуке:
+
+```yaml
+tasks:
+  - name: Обновить Kubernetes на ноде
+    ansible.builtin.import_role:
+      name: zhis_k8s_ha
+      tasks_from: upgrade.yml
+```
+
+Готовые плейбуки — в `upgrade.yaml` этого репозитория.
 
 ## Dual-stack IPv6
 
@@ -69,106 +97,104 @@ vars:
 kubernetes_ipv6_enabled: true
 ```
 
-Что при этом меняется:
-
 - kubeadm получает обе подсети: поды `10.244.0.0/16` и `fd00:10:244::/56`, сервисы `10.96.0.0/16` и `fd00:10:96::/108`. Ноде выдаётся `/24` IPv4 и `/64` IPv6.
 - На нодах включаются `net.ipv6.conf.all.forwarding` и `bridge-nf-call-ip6tables`.
 - Flannel получает `EnableIPv6` и masquerade: поды с локальными адресами `fd00::/8` уходят наружу с глобальным IPv6-адресом ноды.
 - Сервисы по умолчанию остаются IPv4. IPv6 у сервиса появится, если поставить ему `ipFamilyPolicy: PreferDualStack`.
 
-Все адреса подсетей можно переопределить, см. `kubernetes_*_subnet*`.
+На каждой ноде должны быть глобальный IPv6-адрес и IPv6-маршрут по умолчанию, иначе роль остановится с ошибкой до изменений.
 
-С Calico dual-stack не проверялся на реальном кластере. Роль откажется работать, пока вы не поставите `kubernetes_calico_ipv6_allow_untested: true`.
+Dual-stack IPv6 с Calico не проверялся на реальном кластере. Роль откажется работать, пока не поставить `kubernetes_calico_ipv6_allow_untested: true`.
 
-## Имя кластера
+## Переменные
 
-```yaml
-kubernetes_cluster_name: homelab
-```
+### Версии и пакеты
 
-Имя попадает в конфигурацию kubeadm и в kubeconfig: контекст становится `kubernetes-admin@homelab`. Задаётся при создании кластера; переименование готового кластера роль не делает.
+| Переменная                        | По умолчанию                                        | Описание                                                                    |
+| --------------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------- |
+| `kubernetes_version`              | `"1.33"`                                            | Минорная версия. Из неё собирается адрес apt-репозитория.                   |
+| `kubernetes_package_version`      | `""`                                                | Патч kubelet, kubeadm и kubectl, например `"1.33.7"`. Пусто — последний.    |
+| `kubernetes_version_kubeadm`      | `""`                                                | `kubernetesVersion` в ClusterConfiguration. Пусто — версия установленного kubeadm. |
+| `kubernetes_cluster_name`         | `"kubernetes"`                                      | Имя кластера. Для `homelab` контекст kubeconfig — `kubernetes-admin@homelab`. |
+| `kubernetes_apt_repository`       | `pkgs.k8s.io/core:/stable:/v…/deb`                  | Зеркало apt-репозитория. Если pkgs.k8s.io недоступен: `https://mirror.yandex.ru/mirrors/pkgs.k8s.io/core/stable/v{{ kubernetes_version }}/deb` |
+| `kubernetes_pause_image`          | `registry.k8s.io/pause:3.10`                        | Образ pause в containerd.                                                   |
+| `kubernetes_apt_hold`             | `true`                                              | Запретить apt обновлять kubelet, kubeadm и kubectl без роли.                |
 
-## Обновление версии
+### Control plane endpoint
 
-```shell
-ansible-playbook upgrade.yaml -e kubernetes_version=1.34 -e kubernetes_upgrade_version=1.34.1
-```
+| Переменная                                 | По умолчанию                        | Описание                                                     |
+| ------------------------------------------ | ----------------------------------- | ------------------------------------------------------------ |
+| `vip_ip_masters`                           | `""`                                | VIP keepalived с маской: `"192.168.1.100/24"`. Пусто — адрес первого мастера. |
+| `kubernetes_control_plane_port`            | `6443`                              | Порт endpoint.                                               |
+| `kubernetes_keepalived_interface`          | интерфейс IPv4-маршрута по умолчанию | Интерфейс, на котором держится VIP.                        |
+| `kubernetes_keepalived_virtual_router_id`  | `60`                                | VRRP ID. Разный у кластеров в одном L2-сегменте.             |
 
-Ноды обрабатываются по одной: сначала мастера по порядку инвентаря, затем воркеры. На каждой ноде роль ставит новый kubeadm, выполняет `kubeadm upgrade apply` (первый мастер) или `kubeadm upgrade node` (остальные), выводит ноду из работы drain'ом, обновляет kubelet и kubectl, ждёт Ready и возвращает ноду в работу.
+### Сеть
 
-- За один проход — не больше одной минорной версии. Роль проверяет это до изменений и подскажет, если пропущена версия.
-- Нода, на которой kubelet уже нужной версии, пропускается. Прерванное обновление можно просто запустить заново.
-- Если PodDisruptionBudget не даёт вывести ноду, добавьте `-e kubernetes_upgrade_drain_options=--disable-eviction`.
-- CNI роль при обновлении не трогает: Flannel и Calico обновляйте отдельно.
+| Переменная                               | По умолчанию                  | Описание                                                   |
+| ---------------------------------------- | ----------------------------- | ---------------------------------------------------------- |
+| `kubernetes_cni`                         | `"flannel"`                   | `flannel` или `calico`. Прежнее `flanel` принимается.      |
+| `kubernetes_pod_subnet`                  | `10.244.0.0/16`               | Подсеть подов IPv4.                                        |
+| `kubernetes_service_subnet`              | `10.96.0.0/16`                | Подсеть сервисов IPv4.                                     |
+| `kubernetes_ipv6_enabled`                | `false`                       | Включить dual-stack.                                       |
+| `kubernetes_pod_subnet_ipv6`             | `fd00:10:244::/56`            | Подсеть подов IPv6, нода получает `/64`.                   |
+| `kubernetes_service_subnet_ipv6`         | `fd00:10:96::/108`            | Подсеть сервисов IPv6, префикс не длиннее `/108`.          |
+| `kubernetes_calico_ipv6_allow_untested`  | `false`                       | Разрешить Calico с IPv6, хотя это не проверялось вживую.   |
+| `kubernetes_flannel_version`             | `v0.26.2`                     | Версия образа Flannel.                                     |
+| `kubernetes_flannel_cni_plugin_version`   | `v1.6.0-flannel1`             | Версия CNI-плагина Flannel.                                |
+| `kubernetes_calico_manifest_url`         | URL оператора Tigera v3.30.3  | Манифест оператора Calico.                                 |
+| `kubernetes_calico_encapsulation`        | `VXLANCrossSubnet`            | Инкапсуляция пулов Calico.                                 |
+| `kubernetes_calico_ip_pools`             | IPv4-пул, с IPv6 — и IPv6-пул | Список пулов Calico. Можно задать свой.                    |
+| `kubernetes_metrics_server_version`      | `v0.7.2`                      | Версия metrics-server.                                     |
 
-## Подключение роли в другом проекте
+### kubeadm
 
-Роль лежит в подкаталоге `roles/zhis_k8s_ha`, поэтому при установке из git указывается подкаталог:
+| Переменная                                | По умолчанию                          | Описание                                                              |
+| ----------------------------------------- | ------------------------------------- | --------------------------------------------------------------------- |
+| `kubernetes_kubeadm_config_path`          | `/etc/kubernetes/kubeadm-config.yaml` | Куда сохраняется конфиг kubeadm на первом мастере.                    |
+| `kubernetes_kubeadm_init_extra_opts`      | `""`                                  | Флаги `kubeadm init`, допустимые вместе с `--config`.                 |
+| `kubernetes_apiserver_advertise_address`  | `""`                                  | Адрес локального endpoint. Пусто — интерфейс по умолчанию.            |
+| `kubernetes_config_init_configuration`    | `localAPIEndpoint.advertiseAddress`   | InitConfiguration.                                                    |
+| `kubernetes_config_cluster_configuration` | имя, endpoint, подсети                | ClusterConfiguration.                                                 |
+| `kubernetes_config_kubelet_configuration` | `cgroupDriver: systemd`               | KubeletConfiguration. Драйвер должен совпадать с containerd.         |
+| `kubernetes_config_kube_proxy_configuration` | `{}`                               | KubeProxyConfiguration. Пусто — kubeadm соберёт сам.                  |
 
-```shell
-ansible-galaxy role install "git+https://gitlab.com/<группа>/zhis-ansible-k8s-ha.git,main,roles/zhis_k8s_ha"
-```
+### Прочее
 
-## Проверка без железа
+| Переменная                           | По умолчанию                        | Описание                                                   |
+| ------------------------------------ | ----------------------------------- | ---------------------------------------------------------- |
+| `kubernetes_kubectl_user_dir`       | домашний каталог `ansible_user`     | Куда копируется `admin.conf` и настраивается `.bashrc`.    |
+| `kubernetes_print_kubeconfig`       | `true`                              | Печатать `admin.conf` в конце установки.                   |
+| `kubernetes_kubectl_env`            | `KUBECONFIG=/etc/kubernetes/admin.conf` | Окружение для `kubectl` на мастерах.                  |
+| `kubernetes_upgrade_version`        | `""`                                | Патч-версия обновления. Обязательна для плейбука обновления. |
+| `kubernetes_upgrade_drain_options`  | `""`                                | Дополнительные флаги `kubectl drain`, например `--disable-eviction`. |
 
-```shell
-make lint           # yamllint и ansible-lint
-make syntax         # синтаксис playbook
-make kubeadm-check  # рендер шаблонов для IPv4 и dual-stack и прогон фаз kubeadm 1.33 в контейнере
-```
-
-`make kubeadm-check` нужен docker: он скачивает kubeadm, проверяет контрольную сумму и в одноразовом контейнере собирает по отрендеренному конфигу манифесты control plane, проверяя, что обе подсети дошли до apiserver и controller-manager. В GitLab CI те же проверки запускаются в `.gitlab-ci.yml`.
-
-## LoadBalancer для сервисов
-
-MetalLB ставится отдельно:
-
-```shell
-helm repo add metallb https://metallb.github.io/metallb
-helm repo update
-helm upgrade -i -n metallb-system --create-namespace metallb metallb/metallb
-```
-
-И пул адресов:
-
-```yaml
-apiVersion: metallb.io/v1beta1
-kind: IPAddressPool
-metadata:
-  name: default-pool
-  namespace: metallb-system
-spec:
-  addresses:
-  - 192.168.1.200/32
----
-apiVersion: metallb.io/v1beta1
-kind: L2Advertisement
-metadata:
-  name: default-pool-advertisement
-  namespace: metallb-system
-spec:
-  ipAddressPools:
-  - default-pool
-```
+Теги установки: `os`, `repo`, `packages`, `hosts`, `containerd`, `keepalived`, `control_plane`, `kubectl`, `cni`, `workers`, `wait`. Проверка переменных выполняется всегда.
 
 ## Что изменилось по сравнению с прежней версией роли
 
-- Роль переехала из `roles/zhis-ansible-k8s-ha` в `roles/zhis_k8s_ha`: имя с подчёркиваниями, как требует ansible-galaxy.
-- `kubernetes_cni` теперь принимает `flannel` или `calico`. Прежнее значение `flanel` тоже работает.
-- kubeadm инициализирует кластер по конфигу из шаблона `kubeadm-config.yaml.j2`, а не по флагам в командной строке. Подсети и endpoint задаются в `kubernetes_config_cluster_configuration`; `kubernetes_kubeadm_init_extra_opts` больше не принимает `--pod-network-cidr` и `--service-cidr`.
-- `kubernetes_version_kubeadm` по умолчанию пуст: берётся версия установленного kubeadm. Прежнее значение `stable` заставляло kubeadm ходить за версией в сеть.
-- kubelet работает с `cgroupDriver: systemd`, как и containerd. Раньше kubelet оставался на `cgroupfs`, и он расходился с containerd.
+- Роль переехала из `roles/zhis-ansible-k8s-ha` в корень репозитория и называется `zhis_k8s_ha`.
+- `kubernetes_cni` принимает `flannel` или `calico`. Прежнее значение `flanel` тоже работает.
+- kubeadm инициализирует кластер по конфигу `templates/kubeadm-config.yaml.j2`, а не по флагам командной строки. Подсети и endpoint задаются в `kubernetes_config_cluster_configuration`.
+- `kubernetes_version_kubeadm` по умолчанию пуст: берётся версия установленного kubeadm.
+- kubelet работает с `cgroupDriver: systemd`, как и containerd.
 - `kubectl` на мастерах настраивается для пользователя из `ansible_user`, а не для root.
-- keepalived ставится только на мастера, а приоритеты больше не зависят от состава запуска.
-- Образ pause в containerd совпадает с ожидаемым kubeadm.
-- `kubectl`-команды с секретами не выводятся в лог.
+- keepalived ставится только на мастера, приоритеты не зависят от состава запуска.
+- Пакеты Kubernetes удерживаются от автоматических обновлений.
+- Секреты join-команд не выводятся в лог.
 
 ## Разработка
 
-Структура роли стандартная: `defaults`, `handlers`, `meta`, `tasks`, `templates`. Точки входа:
+Проверки без железа:
 
-| Файл задач     | Назначение                                                 |
-| -------------- | ---------------------------------------------------------- |
-| `main.yml`     | Установка кластера (`main.yaml`)                           |
-| `upgrade.yml`  | Обновление ноды (`upgrade.yaml`)                           |
-| `render.yml`   | Рендер шаблонов без изменений на хосте (`tests/render.yml`) |
+```shell
+make lint           # yamllint и ansible-lint
+make syntax         # синтаксис плейбуков
+make kubeadm-check  # рендер шаблонов для IPv4 и dual-stack и фазы kubeadm 1.33 в контейнере, нужен docker
+```
+
+`make kubeadm-check` скачивает kubeadm, проверяет контрольную сумму и в одноразовом контейнере собирает по отрендеренному конфигу манифесты control plane, проверяя, что обе подсети дошли до apiserver и controller-manager. В GitLab CI те же проверки запускает `.gitlab-ci.yml`.
+
+Зависимости для разработки: `ansible-core`, `ansible-lint`, `yamllint`, `pyyaml` и коллекции из `requirements.yml`.
+
+Пример раскатки кластера этим репозиторием без отдельного проекта: `inventory.ini`, `main.yaml` и `upgrade.yaml` в корне.

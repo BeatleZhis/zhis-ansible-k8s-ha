@@ -14,7 +14,8 @@
       - keepalived.conf
       - metrics-server.yaml
   tasks:
+    # Роль лежит в корне репозитория, поэтому подключается по пути.
     - name: Отрендерить шаблоны роли
       ansible.builtin.import_role:
-        name: zhis_k8s_ha
+        name: "{{ (playbook_dir ~ '/..') | realpath }}"  # noqa: role-name[path]
         tasks_from: render.yml

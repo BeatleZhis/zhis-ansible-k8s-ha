@@ -1,14 +1,10 @@
 ---
+# Пример раскатки этим репозиторием без отдельного проекта.
+# Роль лежит в корне, поэтому подключается по пути, а не по имени.
 - name: Развернуть HA-кластер Kubernetes
   hosts: all
   become: true
-  roles:
-    - role: zhis_k8s_ha
-      vars:
-        vip_ip_masters: "192.168.1.100/24"
-        kubernetes_apt_repository: "https://mirror.yandex.ru/mirrors/pkgs.k8s.io/core/stable/v{{ kubernetes_version }}/deb"
-        kubernetes_cni: "flannel"
-        # dual-stack IPv6:
-        # kubernetes_ipv6_enabled: true
-        # имя кластера (контекст kubeconfig будет kubernetes-admin@homelab):
-        # kubernetes_cluster_name: homelab
+  tasks:
+    - name: Установить кластер
+      ansible.builtin.import_role:
+        name: "{{ playbook_dir }}"  # noqa: role-name[path]

@@ -1,5 +1,7 @@
 .vscode
 .ansible/
+.venv/
+.pip-cache/
 *.retry
 tests/out/
 tests/.kubeadm/

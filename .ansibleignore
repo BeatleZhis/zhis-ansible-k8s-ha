@@ -1,0 +1,16 @@
+# Не копируется при установке роли через ansible-galaxy.
+.git
+.github
+.gitignore
+.gitlab-ci.yml
+.ansible-lint
+.ansible
+.venv
+.yamllint.yml
+Makefile
+ansible.cfg
+inventory.ini
+main.yaml
+upgrade.yaml
+image.png
+tests
