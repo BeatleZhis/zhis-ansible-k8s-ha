@@ -165,7 +165,7 @@
     - name: Определить поды ноды без контроллера
       ansible.builtin.set_fact:
         kubernetes_unmanaged_pods: >-
-          {{ kubernetes_node_pods.stdout | from_json
+          {{ (kubernetes_node_pods.stdout | from_json)['items'] | default([])
              | selectattr('metadata.ownerReferences', 'undefined')
              | rejectattr('status.phase', 'in', ['Succeeded', 'Failed'])
              | rejectattr('metadata.name', 'match', '^(etcd|kube-apiserver|kube-controller-manager|kube-scheduler)-')
