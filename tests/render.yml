@@ -6,6 +6,8 @@
   gather_facts: true
   vars:
     kubernetes_render_dir: "{{ playbook_dir }}/out/{{ kubernetes_render_scenario | default('default') }}"
+    # Образ pause в тесте задан явно: по умолчанию его сообщает установленный kubeadm.
+    kubernetes_pause_image: "registry.k8s.io/pause:3.10"
     kubernetes_render_templates:
       - kubeadm-config.yaml
       - flannel.yaml
@@ -19,3 +21,13 @@
       ansible.builtin.import_role:
         name: "{{ (playbook_dir ~ '/..') | realpath }}"  # noqa: role-name[path]
         tasks_from: render.yml
+
+    # Так выглядит конфиг, с которым роль запускает kubeadm init:
+    # с ключом сертификатов и загрузкой сертификатов внутри.
+    - name: Отрендерить конфигурацию kubeadm для инициализации
+      ansible.builtin.template:
+        src: "{{ (playbook_dir ~ '/../templates/kubeadm-config.yaml.j2') | realpath }}"  # noqa: no-relative-paths
+        dest: "{{ kubernetes_render_dir }}/kubeadm-init.yaml"
+        mode: "0644"
+      vars:
+        kubernetes_init_certificate_key: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

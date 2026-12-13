@@ -23,7 +23,8 @@ kubernetes_cluster_name: "kubernetes"
 kubernetes_apt_repository: "https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_version }}/deb"
 
 # Образ pause в containerd. По умолчанию совпадает с тем, который ждёт kubeadm.
-kubernetes_pause_image: "registry.k8s.io/pause:3.10"
+# Образ pause в containerd. Пусто — тот, с которым работает установленная версия kubeadm.
+kubernetes_pause_image: ""
 
 # Запретить apt обновлять kubelet, kubeadm и kubectl без участия роли.
 kubernetes_apt_hold: true

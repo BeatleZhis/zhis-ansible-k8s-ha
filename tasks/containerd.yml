@@ -11,6 +11,20 @@
     state: directory
     mode: "0755"
 
+# kubeadm в каждой версии ожидает свой образ pause. Если он задан в containerd
+# другой версии, kubeadm предупреждает о несоответствии при каждом запуске.
+- name: Узнать образ pause, с которым работает kubeadm
+  ansible.builtin.command: kubeadm config images list
+  register: kubernetes_kubeadm_images
+  changed_when: false
+  check_mode: false
+  when: kubernetes_pause_image | length == 0
+
+- name: Использовать образ pause из kubeadm
+  ansible.builtin.set_fact:
+    kubernetes_pause_image: "{{ kubernetes_kubeadm_images.stdout_lines | select('search', '/pause:') | first }}"
+  when: kubernetes_pause_image | length == 0
+
 - name: Сохранить конфигурацию containerd
   ansible.builtin.template:
     src: containerd-config.toml.j2

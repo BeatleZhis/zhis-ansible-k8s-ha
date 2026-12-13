@@ -20,7 +20,22 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
+init_cfg="$(pwd)/tests/out/${scenario}/kubeadm-init.yaml"
+
+# Начиная с kubeadm 1.37 флаг --certificate-key нельзя сочетать с --config,
+# поэтому ключ несёт конфиг, а --upload-certs остаётся флагом. Здесь init
+# запускается ровно так, как его вызывает роль.
+grep -q '^certificateKey: ' "${init_cfg}"
+! grep -q '^certificateKey:' "${cfg}"
 kubeadm config validate --config "${cfg}"
+kubeadm config validate --config "${init_cfg}"
+# Preflight-проверки окружения пропускаются: в контейнере нет containerd и kubelet,
+# IPv6-пересылки и нельзя открыть порты etcd на ::. Здесь проверяются конфиг
+# и сочетание флагов команды, а не готовность машины.
+kubeadm init --config "${init_cfg}" --upload-certs --dry-run \
+  --ignore-preflight-errors=CRI,ContainerRuntimeVersion,SystemVerification,KubeletVersion,FileContent--proc-sys-net-ipv6-conf-default-forwarding,Port-2379,Port-2380 \
+  > /dev/null 2>&1
+
 kubeadm init phase certs all --config "${cfg}" > /dev/null 2>&1
 kubeadm init phase kubeconfig all --config "${cfg}" > /dev/null 2>&1
 kubeadm init phase control-plane all --config "${cfg}" > /dev/null 2>&1

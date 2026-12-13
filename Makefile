@@ -15,16 +15,21 @@ syntax:
 	ansible-playbook --syntax-check upgrade.yaml
 	ansible-playbook -i tests/inventory.ini --syntax-check tests/render.yml
 
+# Версии в сценариях закреплены, поэтому при проверке старым или новым kubeadm
+# они приводятся к его версии: kubeadm отказывается разворачивать слишком старый cluster.
+KUBEADM_FLAT := $(patsubst v%,%,$(KUBEADM_VERSION))
+kubeadm-check: RENDER_EXTRA = -e kubernetes_version_kubeadm=$(KUBEADM_FLAT) -e kubernetes_package_version=$(KUBEADM_FLAT)
+
 render:
 	rm -rf tests/out
 	ansible-playbook -i tests/inventory.ini tests/render.yml \
-		-e @tests/scenarios/ipv4.yaml -e kubernetes_render_scenario=ipv4
+		-e @tests/scenarios/ipv4.yaml -e kubernetes_render_scenario=ipv4 $(RENDER_EXTRA)
 	ansible-playbook -i tests/inventory.ini tests/render.yml \
-		-e @tests/scenarios/dual-stack.yaml -e kubernetes_render_scenario=dual-stack
+		-e @tests/scenarios/dual-stack.yaml -e kubernetes_render_scenario=dual-stack $(RENDER_EXTRA)
 
 # Валидация отрендеренного конфига kubeadm настоящим kubeadm 1.33
 # в одноразовом контейнере. Нужен docker.
-KUBEADM_VERSION ?= v1.33.7
+KUBEADM_VERSION ?= v1.37.4
 KUBEADM_ARCH ?= linux/amd64
 KUBEADM_PLATFORM_FLAG ?= --platform linux/amd64
 
@@ -36,7 +41,7 @@ kubeadm-check: render
 	for scenario in ipv4 dual-stack; do \
 		docker run --rm $(KUBEADM_PLATFORM_FLAG) -v "$$(pwd):$$(pwd)" -w "$$(pwd)" \
 			-v "$$(pwd)/tests/.kubeadm:/kb:ro" alpine:3.20 sh -c \
-			'cp /kb/kubeadm /usr/local/bin/kubeadm && chmod +x /usr/local/bin/kubeadm && ./tests/kubeadm_phases.sh '"$$scenario"'; rm -rf /etc/kubernetes /var/lib/kubelet'; \
+			'cp /kb/kubeadm /usr/local/bin/kubeadm && chmod +x /usr/local/bin/kubeadm && ./tests/kubeadm_phases.sh '"$$scenario"'; rc=$$?; rm -rf /etc/kubernetes /var/lib/kubelet; exit $$rc'; \
 	done
 
 validate: lint syntax kubeadm-check

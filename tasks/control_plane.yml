@@ -9,6 +9,11 @@
     - inventory_hostname == kubernetes_first_control_plane
     - not kubernetes_admin_conf.stat.exists
   block:
+    - name: Сгенерировать ключ сертификатов control plane
+      ansible.builtin.command: kubeadm certs certificate-key
+      register: kubernetes_certificate_key
+      changed_when: false
+
     - name: Сохранить конфигурацию kubeadm
       ansible.builtin.template:
         src: kubeadm-config.yaml.j2
@@ -17,22 +22,37 @@
         group: root
         mode: "0644"
 
-    - name: Сгенерировать ключ сертификатов control plane
-      ansible.builtin.command: kubeadm certs certificate-key
-      register: kubernetes_certificate_key
-      changed_when: false
-
     # Сертификаты загружаются в кластер, зашифрованные ключом. По нему же
     # остальные мастера расшифруют их при присоединении.
+    #
+    # Начиная с kubeadm 1.37 флаг --certificate-key нельзя сочетать с --config:
+    # ключ задаёт сам конфиг, а --upload-certs остаётся флагом. Ключ действует
+    # два часа, поэтому для init используется отдельный файл, который удаляется
+    # сразу после.
+    - name: Сохранить конфигурацию kubeadm для инициализации
+      ansible.builtin.template:
+        src: kubeadm-config.yaml.j2
+        dest: "{{ kubernetes_kubeadm_config_path }}.init"
+        owner: root
+        group: root
+        mode: "0600"
+      vars:
+        kubernetes_init_certificate_key: "{{ kubernetes_certificate_key.stdout | trim }}"
+      no_log: true
+
     - name: Инициализировать control plane
       ansible.builtin.command: >-
         kubeadm init
-        --config {{ kubernetes_kubeadm_config_path | quote }}
+        --config {{ (kubernetes_kubeadm_config_path ~ '.init') | quote }}
         --upload-certs
-        --certificate-key {{ kubernetes_certificate_key.stdout | trim }}
         {{ kubernetes_kubeadm_init_extra_opts }}
       register: kubernetes_init
       changed_when: true
+
+    - name: Удалить конфигурацию инициализации с ключом
+      ansible.builtin.file:
+        path: "{{ kubernetes_kubeadm_config_path }}.init"
+        state: absent
 
     - name: Показать вывод kubeadm init
       ansible.builtin.debug:

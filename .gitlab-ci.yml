@@ -7,7 +7,7 @@ stages:
   - test
 
 variables:
-  KUBERNETES_VERSION: "1.33"
+  KUBERNETES_VERSION: "1.37"
   KUBERNETES_APT_MIRROR: "https://mirror.yandex.ru/mirrors/pkgs.k8s.io/core/stable"
 
 test:

@@ -73,6 +73,8 @@ worker2 ansible_host=192.168.1.202
 
 Повторный запуск безопасен: инициализация и присоединение пропускаются для нод, которые уже в кластере.
 
+Установка идемпотентна при тех же параметрах. Если кластер уже стоит, роль продолжает его той же версией: без явно заданного патча пакеты остаются на версии кластера. Установку с другой минорной версией, другими подсетями или другим именем роль отклонит до изменений на нодах — kubeadm задаёт их один раз при создании кластера, а для смены версии служит обновление.
+
 ### Обновление
 
 ```shell
@@ -127,7 +129,7 @@ Dual-stack IPv6 с Calico не проверялся на реальном кла
 | `kubernetes_version_kubeadm`      | `""`                                                | `kubernetesVersion` в ClusterConfiguration. Пусто — версия установленного kubeadm. |
 | `kubernetes_cluster_name`         | `"kubernetes"`                                      | Имя кластера. Для `homelab` контекст kubeconfig — `kubernetes-admin@homelab`. |
 | `kubernetes_apt_repository`       | `pkgs.k8s.io/core:/stable:/v…/deb`                  | Зеркало apt-репозитория. Если pkgs.k8s.io недоступен: `https://mirror.yandex.ru/mirrors/pkgs.k8s.io/core/stable/v{{ kubernetes_version }}/deb` |
-| `kubernetes_pause_image`          | `registry.k8s.io/pause:3.10`                        | Образ pause в containerd.                                                   |
+| `kubernetes_pause_image`          | `""`                                | Образ pause в containerd. Пусто — тот, с которым работает установленный kubeadm. |
 | `kubernetes_apt_hold`             | `true`                                              | Запретить apt обновлять kubelet, kubeadm и kubectl без роли.                |
 
 ### Control plane endpoint
@@ -201,10 +203,10 @@ Dual-stack IPv6 с Calico не проверялся на реальном кла
 ```shell
 make lint           # yamllint и ansible-lint
 make syntax         # синтаксис плейбуков
-make kubeadm-check  # рендер шаблонов для IPv4 и dual-stack и фазы kubeadm 1.33 в контейнере, нужен docker
+make kubeadm-check  # рендер шаблонов и фазы kubeadm 1.37 в контейнере, нужен docker; KUBEADM_VERSION=v1.33.7 — для старой версии
 ```
 
-`make kubeadm-check` скачивает kubeadm, проверяет контрольную сумму и в одноразовом контейнере собирает по отрендеренному конфигу манифесты control plane, проверяя, что обе подсети дошли до apiserver и controller-manager. В GitLab CI те же проверки запускает `.gitlab-ci.yml`.
+`make kubeadm-check` скачивает kubeadm, проверяет контрольную сумму и в одноразовом контейнере собирает по отрендеренному конфигу манифесты control plane, проверяя, что обе подсети дошли до apiserver и controller-manager. Там же запускается `kubeadm init` ровно с теми конфигом и флагами, с которыми его вызывает роль. С kubeadm 1.37 флаг `--certificate-key` нельзя сочетать с `--config`, поэтому ключ сертификатов несёт сам конфиг. В GitLab CI те же проверки запускает `.gitlab-ci.yml`.
 
 Зависимости для разработки: `ansible-core`, `ansible-lint`, `yamllint`, `pyyaml` и коллекции из `requirements.yml`.
 

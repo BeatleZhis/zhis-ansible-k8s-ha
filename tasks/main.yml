@@ -6,6 +6,10 @@
   ansible.builtin.import_tasks: assert.yml
   tags: [always]
 
+# Должно идти до изменения нод: установка не меняет параметры живого кластера.
+- name: Проверить, что установка не меняет параметры живого кластера
+  ansible.builtin.import_tasks: guard.yml
+
 - name: Настроить ОС
   ansible.builtin.import_tasks: os.yml
   tags: [os]

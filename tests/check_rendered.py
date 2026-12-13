@@ -2,6 +2,7 @@
 """Проверяет отрендеренные tests/out/<сценарий>/ на ожидаемое содержимое."""
 import json
 import pathlib
+import os
 import sys
 
 import yaml
@@ -43,13 +44,17 @@ for scenario in ("ipv4", "dual-stack"):
     cluster = kubeadm[1]
     check(f"{scenario}: имя ноды", kubeadm[0]["nodeRegistration"]["name"], "localhost")
     check(f"{scenario}: advertiseAddress", kubeadm[0]["localAPIEndpoint"]["advertiseAddress"], "192.168.1.101")
+    check(f"{scenario}: постоянный конфиг без ключа сертификатов", "certificateKey" in kubeadm[0], False)
+    kubeadm_init = documents(out / "kubeadm-init.yaml")
+    check(f"{scenario}: init-конфиг с ключом сертификатов", len(kubeadm_init[0]["certificateKey"]), 64)
     check(f"{scenario}: clusterName", cluster["clusterName"], "homelab" if dual else "kubernetes")
     check(f"{scenario}: controlPlaneEndpoint", cluster["controlPlaneEndpoint"], "192.168.1.100:6443")
     check(f"{scenario}: podSubnet", cluster["networking"]["podSubnet"],
           f"{POD_V4},{POD_V6}" if dual else POD_V4)
     check(f"{scenario}: serviceSubnet", cluster["networking"]["serviceSubnet"],
           f"{SVC_V4},{SVC_V6}" if dual else SVC_V4)
-    check(f"{scenario}: kubernetesVersion", cluster.get("kubernetesVersion"), "v1.33.7" if dual else None)
+    check(f"{scenario}: kubernetesVersion", cluster.get("kubernetesVersion"),
+          "v" + os.environ.get("KUBERNETES_VERSION_KUBEADM", "1.33.7") if dual else None)
     check(f"{scenario}: cgroupDriver kubelet", kubeadm[2]["cgroupDriver"], "systemd")
 
     flannel = documents(out / "flannel.yaml")

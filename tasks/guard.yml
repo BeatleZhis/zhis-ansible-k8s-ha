@@ -1,0 +1,93 @@
+---
+# Установка идемпотентна при тех же параметрах: повторный запуск доводит
+# до ума кластер той же версии и ничего не меняет на исправных нодах.
+# Другую минорную версию, другие подсети или другое имя на живой кластер
+# накатить установкой нельзя: kubeadm задаёт их один раз при создании.
+# Такой запуск останавливается здесь, до каких-либо изменений на нодах.
+
+- name: Прочитать конфигурацию установленного кластера
+  ansible.builtin.slurp:
+    src: "{{ kubernetes_kubeadm_config_path }}"
+  become: true
+  delegate_to: "{{ kubernetes_first_control_plane }}"
+  run_once: true
+  register: kubernetes_existing_config_raw
+  failed_when: false
+  check_mode: false
+
+# Кластер считается установленным, когда на первом мастере есть admin.conf.
+# Версия берётся из kubelet: в конфиге поля kubernetesVersion может не быть.
+- name: Проверить, инициализирован ли кластер
+  ansible.builtin.stat:
+    path: /etc/kubernetes/admin.conf
+  become: true
+  delegate_to: "{{ kubernetes_first_control_plane }}"
+  run_once: true
+  register: kubernetes_existing_admin_conf
+  check_mode: false
+
+- name: Узнать версию kubelet первого мастера
+  ansible.builtin.command: kubelet --version
+  become: true
+  delegate_to: "{{ kubernetes_first_control_plane }}"
+  run_once: true
+  register: kubernetes_existing_kubelet
+  changed_when: false
+  check_mode: false
+  # До установки kubelet в системе нет: версия нужна только у готового кластера.
+  failed_when: false
+  when: kubernetes_existing_admin_conf.stat.exists
+
+- name: Запомнить параметры установленного кластера
+  ansible.builtin.set_fact:
+    kubernetes_existing_version: >-
+      {{ (kubernetes_existing_kubelet.stdout | default('')) | regex_replace('^[A-Za-z]+ v?', '')
+         if kubernetes_existing_admin_conf.stat.exists else '' }}
+    kubernetes_existing_cluster_name: "{{ kubernetes_existing_cluster_config.clusterName | default('') }}"
+    kubernetes_existing_pod_subnet: "{{ kubernetes_existing_networking.podSubnet | default('') }}"
+    kubernetes_existing_service_subnet: "{{ kubernetes_existing_networking.serviceSubnet | default('') }}"
+  run_once: true
+  vars:
+    kubernetes_existing_cluster_config: "{{ kubernetes_existing_config_raw.content | default('') | b64decode | from_yaml | default({}, true) }}"
+    kubernetes_existing_networking: "{{ kubernetes_existing_cluster_config.networking | default({}) }}"
+
+- name: Не менять минорную версию установленного кластера установкой
+  ansible.builtin.assert:
+    that:
+      - kubernetes_existing_version | length == 0
+        or kubernetes_existing_version is match('^' ~ kubernetes_version ~ '\.')
+    fail_msg: >-
+      На мастерах уже стоит кластер Kubernetes {{ kubernetes_existing_version }},
+      а установка запущена для версии {{ kubernetes_version }}. Установкой другую
+      минорную версию не меняют, для этого служит обновление:
+      ansible-playbook upgrade.yml -e kubernetes_version={{ kubernetes_version }}
+      -e kubernetes_upgrade_version=<последний патч {{ kubernetes_version }}.x>.
+    quiet: true
+  run_once: true
+
+- name: Не менять имя и подсети установленного кластера установкой
+  ansible.builtin.assert:
+    that:
+      - kubernetes_existing_cluster_name | length == 0
+        or kubernetes_existing_cluster_name == kubernetes_config_cluster_configuration.clusterName | string
+      - kubernetes_existing_pod_subnet | length == 0
+        or kubernetes_existing_pod_subnet == kubernetes_config_cluster_configuration.networking.podSubnet | string
+      - kubernetes_existing_service_subnet | length == 0
+        or kubernetes_existing_service_subnet == kubernetes_config_cluster_configuration.networking.serviceSubnet | string
+    fail_msg: >-
+      Кластер создан с другими параметрами: имя {{ kubernetes_existing_cluster_name }},
+      подсеть подов {{ kubernetes_existing_pod_subnet }}, подсеть сервисов
+      {{ kubernetes_existing_service_subnet }}. kubeadm задаёт их один раз при
+      создании кластера, установкой они не меняются.
+    quiet: true
+  run_once: true
+
+# Чтобы повторный запуск не менял пакеты на исправных нодах: без явно заданного
+# патча ставится не последний, а тот, на котором собран кластер.
+- name: Держать версию пакетов установленного кластера
+  ansible.builtin.set_fact:
+    kubernetes_package_version: "{{ kubernetes_existing_version }}"
+  when:
+    - kubernetes_existing_version | length > 0
+    - kubernetes_package_version | default('') | length == 0
+  run_once: true
