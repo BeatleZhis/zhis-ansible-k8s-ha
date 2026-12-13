@@ -2,6 +2,9 @@
 extends: default
 ignore: |
   tests/out/
+  .ansible/
+  .venv/
+  .pip-cache/
 rules:
   line-length:
     max: 180

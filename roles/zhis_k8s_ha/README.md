@@ -35,6 +35,7 @@
 | `vip_ip_masters`                           | `""`         | VIP keepalived с маской, `"192.168.1.100/24"`. Пусто — адрес первого мастера. |
 | `kubernetes_control_plane_port`            | `6443`       | Порт endpoint.                                               |
 | `kubernetes_keepalived_virtual_router_id`  | `60`         | VRRP ID. Разный у кластеров в одном L2-сегменте.             |
+| `kubernetes_keepalived_interface`          | интерфейс IPv4-маршрута по умолчанию | Интерфейс, на котором держится VIP. |
 
 ### Сеть
 

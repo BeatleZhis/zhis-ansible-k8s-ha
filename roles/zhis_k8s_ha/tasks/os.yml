@@ -1,6 +1,16 @@
 ---
 # Подготовка ОС: модули ядра, sysctl, swap и проверки IPv6.
 
+- name: Убедиться, что собран факт адреса IPv4 по умолчанию
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['default_ipv4'] is defined
+      - ansible_facts['default_ipv4'].address is defined
+    fail_msg: >-
+      У {{ inventory_hostname }} не собрался факт ansible_default_ipv4: нет IPv4-маршрута
+      по умолчанию или на хосте нет iproute2. Без него роль не выберет адрес и интерфейс.
+    quiet: true
+
 - name: Проверить, что на хосте есть IPv6 для dual-stack
   when: kubernetes_ipv6_enabled | bool
   block:

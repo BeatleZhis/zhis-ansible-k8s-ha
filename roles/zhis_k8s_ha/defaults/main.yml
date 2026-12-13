@@ -38,6 +38,9 @@ vip_ip_masters: ""
 
 kubernetes_control_plane_port: 6443
 
+# Интерфейс, на котором keepalived поднимает VIP. По умолчанию — интерфейс IPv4-маршрута по умолчанию.
+kubernetes_keepalived_interface: "{{ ansible_facts['default_ipv4'].interface }}"
+
 # Идентификатор VRRP-инстанса keepalived. Должен различаться у кластеров в одном L2-сегменте.
 kubernetes_keepalived_virtual_router_id: 60
 

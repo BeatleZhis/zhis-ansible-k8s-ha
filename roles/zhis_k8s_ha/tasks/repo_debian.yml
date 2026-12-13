@@ -11,6 +11,7 @@
       - ca-certificates
       - python3-debian
       - gpg
+      - iproute2
     state: present
 
 - name: Добавить репозиторий Kubernetes

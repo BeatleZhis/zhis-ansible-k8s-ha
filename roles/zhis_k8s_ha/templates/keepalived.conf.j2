@@ -4,7 +4,7 @@ global_defs {
 vrrp_instance VI_1 {
     # Первый мастер из инвентаря становится MASTER, остальные BACKUP.
     state {{ (inventory_hostname == groups['kube_control_plane'][0]) | ternary('MASTER', 'BACKUP') }}
-    interface {{ ansible_facts['default_ipv4'].interface }}
+    interface {{ kubernetes_keepalived_interface }}
     virtual_router_id {{ kubernetes_keepalived_virtual_router_id }}
     # Приоритет зависит от позиции мастера в группе, а не от состава запуска,
     # поэтому повторный прогон роли не меняет расстановку.
