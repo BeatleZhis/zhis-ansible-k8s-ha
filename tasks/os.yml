@@ -63,6 +63,52 @@
         + (['net.ipv6.conf.all.forwarding', 'net.bridge.bridge-nf-call-ip6tables']
            if kubernetes_ipv6_enabled | bool else []) }}
 
+# Ядро сбрасывает accept_ra с 1 на 0 на интерфейсе, где включена пересылка.
+# Если глобальный IPv6-адрес нода получает от роутера через SLAAC, она перестаёт
+# принимать объявления: адрес стареет, и ядро начинает выбирать источником
+# локальный адрес Flannel из fd00::/8, с которым в интернет не попасть.
+# Значение 2 разрешает принимать объявления и при включённой пересылке.
+- name: Принимать объявления роутера IPv6 при включённой пересылке
+  ansible.posix.sysctl:
+    name: "{{ item }}"
+    value: "2"
+    state: present
+    sysctl_set: true
+  loop:
+    - net.ipv6.conf.all.accept_ra
+    - net.ipv6.conf.default.accept_ra
+  when: kubernetes_ipv6_enabled | bool
+
+# Ядро не переносит значение all на уже существующие интерфейсы, поэтому
+# интерфейсы с адресом или маршрутом от роутера настраиваются явно.
+- name: Узнать интерфейсы с адресом IPv6 от роутера
+  ansible.builtin.command: ip -6 -o addr show scope global dynamic
+  register: kubernetes_ipv6_dynamic_addresses
+  changed_when: false
+  check_mode: false
+  when: kubernetes_ipv6_enabled | bool
+
+- name: Узнать интерфейсы с маршрутом IPv6 от роутера
+  ansible.builtin.command: ip -6 -o route show default proto ra
+  register: kubernetes_ipv6_ra_routes
+  changed_when: false
+  check_mode: false
+  when: kubernetes_ipv6_enabled | bool
+
+- name: Принимать объявления роутера IPv6 на этих интерфейсах
+  ansible.posix.sysctl:
+    name: "net.ipv6.conf.{{ item }}.accept_ra"
+    value: "2"
+    state: present
+    sysctl_set: true
+  loop: >-
+    {{ kubernetes_ipv6_dynamic_addresses.stdout_lines
+       | map('regex_replace', '^[0-9]+: (\S+) .*$', '\1') | list
+       + kubernetes_ipv6_ra_routes.stdout_lines | select('search', ' dev ')
+       | map('regex_replace', '.* dev (\S+).*$', '\1') | list
+       | unique }}
+  when: kubernetes_ipv6_enabled | bool
+
 - name: Отключить swap
   ansible.builtin.command: swapoff -a
   changed_when: false
