@@ -31,6 +31,12 @@
         name: "{{ (playbook_dir ~ '/..') | realpath }}"  # noqa: role-name[path]
         tasks_from: render.yml
 
+    - name: Создать каталог /etc/kubernetes
+      ansible.builtin.file:
+        path: /etc/kubernetes
+        state: directory
+        mode: "0755"
+
     - name: Подготовить конфиг кластера с другим именем
       ansible.builtin.copy:
         content: "{{ lookup('ansible.builtin.file', kubernetes_kubeadm_config_path) | replace('clusterName: homelab', 'clusterName: other') }}"
