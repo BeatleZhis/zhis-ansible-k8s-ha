@@ -8,8 +8,8 @@
 
 | Файл задач    | Чем вызывается                        | Что делает                                                       |
 | ------------- | ------------------------------------- | ---------------------------------------------------------------- |
-| `main.yml`    | `main.yaml`                           | ОС, репозиторий, пакеты, containerd, keepalived, кластер, CNI   |
-| `upgrade.yml` | `upgrade.yaml` с `serial: 1`          | `kubeadm upgrade`, drain, kubelet и kubectl, uncordon на одной ноде |
+| `main.yml`    | `site.yml`                            | ОС, репозиторий, пакеты, containerd, keepalived, кластер, CNI   |
+| `upgrade.yml` | `upgrade.yml`, три плейбука      | `kubeadm upgrade`, drain, kubelet и kubectl, uncordon на одной ноде |
 | `render.yml`  | `tests/render.yml`                    | Рендерит шаблоны в `kubernetes_render_dir`, ничего не меняя      |
 
 Теги установки: `os`, `repo`, `packages`, `hosts`, `containerd`, `keepalived`, `control_plane`, `kubectl`, `cni`, `workers`, `wait`. Проверка переменных выполняется всегда.
