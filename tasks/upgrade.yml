@@ -26,6 +26,8 @@
   ansible.builtin.command: kubelet --version
   register: kubernetes_kubelet_version
   changed_when: false
+  # Чтение версии ничего не меняет, поэтому выполняется и в режиме проверки.
+  check_mode: false
 
 - name: Определить, нужно ли обновлять эту ноду
   ansible.builtin.set_fact:
@@ -171,6 +173,7 @@
   ansible.builtin.command: kubelet --version
   register: kubernetes_kubelet_version_after
   changed_when: false
+  check_mode: false
 
 - name: Показать версию ноды
   ansible.builtin.debug:
