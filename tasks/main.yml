@@ -10,9 +10,18 @@
   ansible.builtin.import_tasks: os.yml
   tags: [os]
 
+- name: Убедиться, что семейство ОС поддерживается
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'Debian'
+    fail_msg: "Роль умеет подключать apt-репозиторий только на Debian, а на {{ inventory_hostname }} — {{ ansible_facts['os_family'] | default('неизвестно') }}."
+    quiet: true
+  tags: [repo]
+
+# Имя файла начинается с ansible_os_family с большой буквы: repo_Debian.yml.
+# На Linux регистр важен, поэтому файл нельзя называть иначе.
 - name: Подключить репозиторий Kubernetes
-  # include_tasks, а не import_tasks: имя файла зависит от факта ansible_os_family.
-  ansible.builtin.include_tasks: "repo_{{ ansible_os_family }}.yml"
+  ansible.builtin.include_tasks: "repo_{{ ansible_facts['os_family'] }}.yml"
   tags: [repo]
 
 - name: Установить пакеты Kubernetes и containerd

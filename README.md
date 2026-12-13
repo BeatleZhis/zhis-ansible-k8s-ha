@@ -197,4 +197,6 @@ make kubeadm-check  # рендер шаблонов для IPv4 и dual-stack и
 
 Зависимости для разработки: `ansible-core`, `ansible-lint`, `yamllint`, `pyyaml` и коллекции из `requirements.yml`.
 
+`make lint` проверяет с точным регистром, что файлы, на которые ссылаются задачи, существуют. На macOS регистр в именах не различается, а на нодах Linux — различается: файл задачи называется `repo_Debian.yml`, с большой буквы, как `ansible_os_family`.
+
 Пример раскатки кластера этим репозиторием без отдельного проекта: `inventory.ini`, `main.yaml` и `upgrade.yaml` в корне.

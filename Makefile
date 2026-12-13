@@ -8,6 +8,7 @@ lint:
 	yamllint .
 	ansible-lint
 	python3 tests/check_ci_config.py .gitlab-ci.yml
+	python3 tests/check_task_files.py .
 
 syntax:
 	ansible-playbook --syntax-check main.yaml
