@@ -75,6 +75,15 @@
         name: "kubeadm={{ kubernetes_upgrade_version }}-*"
         state: present
 
+    # С Kubernetes 1.34 kubeadm upgrade apply спрашивает подтверждение и ждёт
+    # ответа, чего в playbook не будет. Флаг --yes отключает вопрос; в версиях
+    # до 1.34 такого флага нет, поэтому он добавляется только при поддержке.
+    - name: Узнать, поддерживает ли kubeadm флаг --yes
+      ansible.builtin.command: kubeadm upgrade apply --help
+      register: kubernetes_kubeadm_apply_help
+      changed_when: false
+      check_mode: false
+
     - name: Показать план обновления на первом мастере
       ansible.builtin.command: kubeadm upgrade plan v{{ kubernetes_upgrade_version }}
       environment: "{{ kubernetes_kubectl_env }}"
@@ -88,7 +97,9 @@
       when: kubernetes_upgrade_plan.stdout_lines is defined
 
     - name: Обновить первый мастер
-      ansible.builtin.command: kubeadm upgrade apply v{{ kubernetes_upgrade_version }}
+      ansible.builtin.command: >-
+        kubeadm upgrade apply v{{ kubernetes_upgrade_version }}
+        {{ '--yes' if '--yes' in kubernetes_kubeadm_apply_help.stdout else '' }}
       environment: "{{ kubernetes_kubectl_env }}"
       register: kubernetes_kubeadm_upgrade
       until: kubernetes_kubeadm_upgrade.rc == 0
